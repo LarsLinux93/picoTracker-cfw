@@ -1,9 +1,10 @@
 // Firmware update: reboot into the RP2040 USB bootloader, no BOOTSEL needed.
 #include "board/platform.h"
-#include "page.h"
-#include "ui.h"
+#include "pt/menu.h"
+#include "pt/ui.h"
 #include <stdio.h>
 
+namespace pt {
 namespace {
 
 class UpdatePage : public Page {
@@ -50,7 +51,11 @@ private:
   }
 };
 
-UpdatePage instance;
 } // namespace
 
-Page &updatePage = instance;
+Page &firmwareUpdatePage() {
+  static UpdatePage instance;
+  return instance;
+}
+
+} // namespace pt

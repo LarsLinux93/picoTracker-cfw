@@ -1,29 +1,23 @@
-// picoTracker custom firmware - entry point and page switching.
-//
-// Global keys:
-//   NAV+LEFT              back to the menu (hold 1 s on the buttons test)
-// USB serial (CDC) commands, handy during development:
-//   b  reboot into the USB bootloader     r  reboot
-#include "audio_engine.h"
+#include "pt/app.h"
 #include "board/platform.h"
 #include "chargfx.h"
-#include "keys.h"
 #include "midi_uart.h"
-#include "page.h"
-#include "ui.h"
+#include "pt/keys.h"
+#include "pt/ui.h"
 #include "usb_device.h"
 #include <stdio.h>
 
-static KeyReader keyReader;
-static Page *current = nullptr;
-static Page *pending = nullptr;
+namespace pt {
 
-namespace app {
-void open(Page *page) { pending = page; }
-void back() { pending = &menuPage; }
-} // namespace app
+namespace {
+AppConfig config;
+KeyReader keyReader;
+Page *home = nullptr;
+Page *current = nullptr;
+Page *pending = nullptr;
+void (*backgroundTask)() = nullptr;
 
-static void switch_page() {
+void switchPage() {
   if (current) {
     current->exit();
   }
@@ -35,7 +29,7 @@ static void switch_page() {
   current->enter();
 }
 
-static void discard_midi_input() {
+void discardMidiInput() {
   uint8_t b, packet[4];
   while (midi_uart_read_byte(&b)) {
   }
@@ -43,7 +37,7 @@ static void discard_midi_input() {
   }
 }
 
-static void poll_cdc() {
+void pollSerialCommands() {
   uint8_t buf[16];
   uint32_t n = usb_cdc_read(buf, sizeof(buf));
   for (uint32_t i = 0; i < n; i++) {
@@ -57,30 +51,39 @@ static void poll_cdc() {
     }
   }
 }
+} // namespace
 
-int main() {
+void init(const AppConfig &cfg) {
+  config = cfg;
   platform_init();
   midi_uart_init();
-  audio_engine_init();
-
   chargfx_init();
   ui::clear();
-  platform_brightness(220);
-
+  platform_brightness(config.brightness);
   usb_device_init();
-  printf("picoTracker-cfw booted\n");
+}
 
-  app::open(&menuPage);
+void open(Page &page) { pending = &page; }
+void back() { pending = home; }
+void setBackgroundTask(void (*task)()) { backgroundTask = task; }
 
+void run(Page &homePage) {
+  home = &homePage;
+  pending = home;
   uint32_t next_draw = 0;
   uint32_t back_held_since = 0;
 
   while (true) {
     usb_device_task();
-    poll_cdc();
+    if (config.serialCommands) {
+      pollSerialCommands();
+    }
+    if (backgroundTask) {
+      backgroundTask();
+    }
 
     if (pending) {
-      switch_page();
+      switchPage();
       next_draw = 0;
     }
 
@@ -88,8 +91,8 @@ int main() {
     keyReader.update(now);
     const Keys &keys = keyReader.keys();
 
-    // NAV+LEFT: back to the menu
-    if (current != &menuPage) {
+    // NAV+LEFT: back to the home page
+    if (current != home) {
       bool combo = keys.down(KEY_NAV | KEY_LEFT);
       if (current->longBack()) {
         if (!combo) {
@@ -98,18 +101,18 @@ int main() {
           back_held_since = now;
         } else if (now - back_held_since >= 1000) {
           back_held_since = 0;
-          app::back();
+          back();
           continue;
         }
       } else if (combo && (keys.hit(KEY_NAV) || keys.hit(KEY_LEFT))) {
-        app::back();
+        back();
         continue;
       }
     }
 
     current->update(keys);
     if (!current->usesMidi()) {
-      discard_midi_input();
+      discardMidiInput();
     }
 
     if ((int32_t)(now - next_draw) >= 0) {
@@ -124,3 +127,5 @@ int main() {
     }
   }
 }
+
+} // namespace pt

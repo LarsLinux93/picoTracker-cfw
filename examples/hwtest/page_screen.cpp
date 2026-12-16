@@ -2,9 +2,11 @@
 //   LEFT/RIGHT (or UP/DOWN)  previous / next pattern
 //   PLAY                     auto-cycle on/off (1.5 s per pattern)
 #include "board/platform.h"
-#include "page.h"
-#include "ui.h"
+#include "pages.h"
+#include "pt/ui.h"
 #include <stdio.h>
+
+using namespace pt;
 
 namespace {
 

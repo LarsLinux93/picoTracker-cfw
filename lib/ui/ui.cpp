@@ -1,9 +1,10 @@
-#include "ui.h"
+#include "pt/ui.h"
 #include "usb_device.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
+namespace pt {
 namespace ui {
 
 void clear() {
@@ -128,3 +129,4 @@ void footer(const char *hints) {
 }
 
 } // namespace ui
+} // namespace pt

@@ -1,4 +1,6 @@
-#include "keys.h"
+#include "pt/keys.h"
+
+namespace pt {
 
 static const uint32_t kRepeatDelayMs = 350;
 static const uint32_t kRepeatRateMs = 70;
@@ -41,3 +43,5 @@ void KeyReader::swallow() {
   keys_.held = 0;
   keys_.pressed = keys_.released = keys_.repeat = 0;
 }
+
+} // namespace pt

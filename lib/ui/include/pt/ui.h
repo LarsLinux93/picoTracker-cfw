@@ -7,6 +7,7 @@
 #include "glyphs.h"
 #include <stdint.h>
 
+namespace pt {
 namespace ui {
 
 static const int W = TEXT_WIDTH;  // 32
@@ -55,3 +56,4 @@ void header(const char *title);
 void footer(const char *hints);
 
 } // namespace ui
+} // namespace pt

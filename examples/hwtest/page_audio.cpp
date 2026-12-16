@@ -4,9 +4,12 @@
 //   EDIT        channels (L+R / L / R)   ALT      DAC output level
 #include "audio_engine.h"
 #include "i2s_audio.h"
-#include "page.h"
-#include "ui.h"
+#include "pt/midi.h"
+#include "pages.h"
+#include "pt/ui.h"
 #include <stdio.h>
+
+using namespace pt;
 
 namespace {
 
@@ -56,7 +59,7 @@ public:
   void draw() override {
     int y = ui::ROW_FIRST + 1;
     char name[6];
-    midi_note_name(note_, name);
+    midi::noteName(note_, name);
 
     // Big status line
     if (playing_) {
@@ -68,7 +71,7 @@ public:
 
     ui::textf(1, y, ui::DIM, "Note");
     ui::textf(10, y, ui::ACCENT, "%-4s", name);
-    ui::textf(16, y, ui::TEXT, "%9.2f Hz", (double)midi_note_hz(note_));
+    ui::textf(16, y, ui::TEXT, "%9.2f Hz", (double)midi::noteHz(note_));
     y += 1;
     ui::bar(10, y, 20, note_ - kMinNote, kMaxNote - kMinNote, ui::INFO);
     y += 2;

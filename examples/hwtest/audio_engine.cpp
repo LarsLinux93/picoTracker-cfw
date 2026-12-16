@@ -1,5 +1,6 @@
 #include "audio_engine.h"
 #include "i2s_audio.h"
+#include "pt/midi.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -67,12 +68,8 @@ void audio_engine_init() {
 
 void audio_tone_set_enabled(bool on) { enabled = on; }
 
-float midi_note_hz(int note) {
-  return 440.0f * powf(2.0f, (note - 69) / 12.0f);
-}
-
 void audio_tone_set_note(int note) {
-  float hz = midi_note_hz(note);
+  float hz = pt::midi::noteHz(note);
   phase_inc = (uint32_t)(hz / I2S_AUDIO_SAMPLE_RATE * 4294967296.0f);
 }
 
@@ -94,11 +91,4 @@ const char *waveform_name(Waveform w) {
 const char *channels_name(Channels c) {
   static const char *names[] = {"Left+Right", "Left only", "Right only"};
   return names[c];
-}
-
-void midi_note_name(int note, char *out) {
-  static const char *names[] = {"C-", "C#", "D-", "D#", "E-", "F-",
-                                "F#", "G-", "G#", "A-", "A#", "B-"};
-  note = note < 0 ? 0 : (note > 127 ? 127 : note);
-  snprintf(out, 6, "%s%d", names[note % 12], note / 12 - 1);
 }

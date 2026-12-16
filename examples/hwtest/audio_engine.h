@@ -13,8 +13,5 @@ void audio_tone_set_volume_db(int db);   // <= 0 dBFS; volume is ramped
 void audio_tone_set_waveform(Waveform w);
 void audio_tone_set_channels(Channels c);
 
-float midi_note_hz(int midi_note);
 const char *waveform_name(Waveform w);
 const char *channels_name(Channels c);
-// "C-4", "F#2"... into out (>= 6 chars)
-void midi_note_name(int midi_note, char *out);

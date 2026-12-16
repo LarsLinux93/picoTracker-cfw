@@ -1,35 +1,121 @@
-# picoTracker-cfw
+# picoTracker platform
 
-Skeleton for custom firmware on the **picoTracker** ("pico" edition, RP2040).
-The hardware layer is taken from the official firmware,
-[xiphonics/picoTracker](https://github.com/xiphonics/picoTracker), at the commit
-in [hal/UPSTREAM_COMMIT](hal/UPSTREAM_COMMIT).
+Libraries for writing custom firmware for the **picoTracker** ("pico"
+edition, RP2040): a hardware layer, a small page-based UI framework, MIDI and
+SD card helpers. The hardware layer is taken from the official firmware,
+[xiphonics/picoTracker](https://github.com/xiphonics/picoTracker), at the
+commit in [hal/UPSTREAM_COMMIT](hal/UPSTREAM_COMMIT).
+
+Each app is its own project that uses this repo the way projects use the
+pico-sdk. Start from [templates/blank](templates/blank).
 
 ## Layout
 
 ```
-CMakeLists.txt         top level: SDK import, hal, main firmware
-app/                   main firmware: hardware test menu
-  main.cpp               entry point, page switching, global keys
-  keys.*                 debounced keys, edges, auto-repeat
-  ui.*                   text UI helpers (rows, boxes, bars, header/footer)
-  page.h                 Page interface; one page_*.cpp per screen
-  audio_engine.*         test-tone generator on top of hal/audio
-hal/                   hardware layer -> link `pt_hal`
-  board/gpio.h           pin map (upstream, unchanged)
-  board/platform.*       clocks (220.5 MHz), SPI/PWM/UART/button init
-  display/               ILI9341/ST7789 driver + 32x24 char-cell renderer (upstream),
-                         glyphs.h: codes of the font's special characters
-  input/                 scanKeys() -> KEYPAD_BITS bitmask
-  audio/                 I2S out via PIO + DMA ping-pong, 44.1 kHz stereo
-  midi/                  TRS MIDI: UART0, IRQ receive ring buffer
-  usb/                   TinyUSB composite CDC + MIDI (upstream descriptors)
-  sdcard/                4-bit SDIO driver via PIO1 (upstream) for SdFat
-  common/hal_trace.h     stand-in for upstream Trace:: logging
-lib/SdFat/             SdFat 2.3.1 sources as vendored by upstream (FAT + exFAT)
+CMakeLists.txt          library targets; standalone it also builds the examples
+cmake/
+  pt_platform.cmake       pt_add_app()
+  pt_platform_import.cmake  copy into app projects (template has it)
+hal/          pt_hal    drivers: board/clocks, LCD, keys, I2S audio, TRS MIDI,
+                        USB (CDC + MIDI), SDIO
+lib/ui/       pt_ui     app shell (pt::init/run), Page, MenuPage, keys,
+                        text UI helpers, firmware update page
+lib/midi/     pt_midi   MIDI parser, message decoding, note names
+lib/sd/       pt_sd     SD slot: detection, mounting, card info
+lib/SdFat/              SdFat 2.3.1 as vendored by upstream (FAT + exFAT)
+examples/hwtest/        hardware test app (menu of test pages)
+templates/blank/        starting point for a new app project
 ```
 
-## Hardware summary (from `hal/board/gpio.h`)
+## Starting a new app
+
+1. Copy `templates/blank` to a new folder and `git init` it.
+2. Make the platform available, one of:
+   - **submodule** (recommended once this repo has a remote):
+     `git submodule add <platform-url> external/picotracker-platform`
+   - **local checkout**: set `PT_PLATFORM_PATH`, as an environment variable or
+     with `-DPT_PLATFORM_PATH=/path/to/platform`
+   - **clone at configure time**: `-DPT_PLATFORM_FETCH_FROM_GIT=ON
+     -DPT_PLATFORM_GIT_URL=<url>` (optional `-DPT_PLATFORM_GIT_TAG=<tag>`)
+3. Rename the project in `project(...)` in its `CMakeLists.txt`.
+4. Open the folder in VS Code (Raspberry Pi Pico extension). Compile, Run and
+   Debug work as usual.
+
+An app's `main()`:
+
+```cpp
+#include "pt/app.h"
+#include "pt/menu.h"
+
+int main() {
+  pt::init();                       // board, MIDI in, LCD, USB
+  static const pt::MenuItem items[] = {
+      {"Synth", "Play the synth", &synthPage},
+      pt::MenuItem::separator(),
+      {"Firmware update", "Reboot to USB bootloader", &pt::firmwareUpdatePage()},
+  };
+  static pt::MenuPage menu("My App", "MAIN MENU", items, 3);
+  pt::run(menu);                    // never returns
+}
+```
+
+and its `CMakeLists.txt` declares the firmware with
+`pt_add_app(<name> SOURCES ...)`. That links every platform library, sends
+`printf` to the debug UART and creates the `.uf2`.
+
+## Libraries
+
+### pt_ui: pages and the app loop
+
+- `pt::Page`: override `title()`, `draw()` and optionally `enter()`,
+  `exit()`, `update(keys)`.
+  - `draw()` runs at about 30 Hz and redraws the whole page. Only characters
+    that changed are sent to the LCD.
+  - `update()` runs on every loop pass, for input and I/O.
+- `pt::run(home)` runs the loop:
+  - NAV+LEFT returns to the home page. Pages where `longBack()` is true need
+    it held for 1 s.
+  - The title bar shows `USB` while a computer has the device mounted.
+  - Incoming MIDI is discarded unless the current page sets `usesMidi()`.
+  - `ownsDisplay()` pages draw on the LCD directly, with no title bar or
+    automatic text refresh.
+- `pt::open(page)` / `pt::back()` switch pages. `pt::setBackgroundTask(fn)`
+  runs work on every pass, whichever page is open.
+- `pt::Keys` (passed to `update()`): `held`, `pressed`, `released`, and
+  `repeat` (auto-repeat for the arrow keys). Debounced.
+- `pt::ui` draws on a 32x24 character grid:
+  - `row`, `text`, `textf`, `box`, `bar`, `hline`, `fill`, `header`, `footer`
+  - colour roles: `TEXT`, `DIM`, `ACCENT`, `OK`, `WARN`, ...
+  - layout rows: `ROW_FIRST` .. `ROW_LAST` hold the page content
+  - `glyphs.h` has codes for the font's special characters (key icons, box
+    lines, blocks).
+- `pt::firmwareUpdatePage()` confirms with ENTER, then reboots into the USB
+  bootloader. Keep it in every app's menu. In every app, typing `b` on the
+  USB serial port does the same.
+
+### pt_midi
+
+`pt::midi::Parser` turns a raw byte stream into `Event`s. It handles running
+status, realtime bytes inside other messages, and SysEx length. Also:
+- `usbPacketLength()`, to feed USB-MIDI packets to the parser
+- `describe()` and `formatHex()`, for display
+- `noteName()` and `noteHz()`
+- `noteOn()` and `noteOff()` message builders
+
+### pt_sd
+
+`pt::sdSlot()` is the card slot:
+- `probe()` initialises the card and mounts it.
+- `poll()` detects insertion and removal. The board has no card-detect
+  switch, so it retries about once a second.
+- `info()` gives type, capacity, CID (maker, serial number, date), filesystem
+  type and cluster size.
+- `freeBytes()` counts free space.
+- `fs()` returns the SdFat `SdFs`, for files and directories.
+
+`pt::formatSize()` prints sizes like `1.2 GB`.
+
+### pt_hal: hardware
 
 | Block | Peripheral | Pins |
 |---|---|---|
@@ -41,17 +127,31 @@ lib/SdFat/             SdFat 2.3.1 sources as vendored by upstream (FAT + exFAT)
 | Debug serial (stdio) | UART1 @ 115200 | TX 24, RX 25 |
 | USB | CDC serial + MIDI | - |
 
-`clk_sys` is 220.5 MHz (exactly 5000 x 44.1 kHz) and `clk_peri`/`clk_usb`
-come from PLL_USB. The audio clock divider depends on this, so keep
-`platform_init()` as the first call in `main()`.
+The C APIs:
+- `board/platform.h`: init, backlight, reboot, bootloader, `millis()`
+- `chargfx.h`: character display
+- `input.h`: `scanKeys()`
+- `i2s_audio.h`: 44.1 kHz stereo output through a fill callback that runs in
+  the DMA interrupt
+- `midi_uart.h`: TRS MIDI
+- `usb_device.h`: USB MIDI and the USB serial port
 
-The LCD controller is chosen at configure time. Current boards use ST7789
-(the default); for older ILI9341 builds pass `-DPT_LCD=LCD_ILI9341`.
+`pt::init()` calls the required init functions for you.
 
-## Build
+Notes:
+- **Clock:** `clk_sys` runs at 220.5 MHz (exactly 5000 x 44.1 kHz), and the
+  audio clock divider depends on it.
+- **LCD type:** current boards use ST7789, the default. For older ILI9341
+  boards, configure with `-DPT_LCD=LCD_ILI9341`.
+- **Resources already in use:**
+  - PIO0 SM0 (audio)
+  - PIO1 SM0-1 and all of PIO1's instruction memory (SDIO)
+  - DMA channels 0, 4 and 5, DMA_IRQ_0 and DMA_IRQ_1
+  - UART0, UART1 and SPI1
 
-Uses the Raspberry Pi Pico VS Code extension toolchain (SDK 2.3.1). From VS
-Code use **Compile Project**. From a terminal:
+## Building this repo (platform development)
+
+Building the repo on its own builds the examples:
 
 ```sh
 export PICO_SDK_PATH=~/.pico-sdk/sdk/2.3.1
@@ -60,62 +160,25 @@ cmake -S . -B build -G Ninja
 ninja -C build
 ```
 
-Output: `build/picoTracker-cfw.uf2` (also the target of the VS Code
-Run/Debug buttons).
+This produces `build/examples/hwtest/hwtest.uf2`. In VS Code, Compile Project
+works here too. The Run and Debug buttons are meant for app projects (they
+look for an executable named after the project).
 
-To flash, put the device in bootloader mode and copy the `.uf2` to the
-`RPI-RP2` drive, or run `picotool load -x build/picoTracker-cfw.uf2`.
-To get into bootloader mode:
-- from the menu: **Firmware update**, then ENTER
-- from a terminal: type `b` on the USB serial port
-- otherwise: hold BOOTSEL while plugging in USB (needed only for the first flash)
+To flash, choose **Firmware update** on the device, or type `b` on the USB
+serial port. Then copy the `.uf2` to the `RPI-RP2` drive, or run
+`picotool load -x <file>.uf2`. On a device without this firmware yet, hold
+BOOTSEL while plugging in USB.
 
-## Hardware test menu (`app/`)
-
-UP/DOWN selects, ENTER (or RIGHT) opens. **NAV+LEFT** goes back to the menu
-from any page. On the Buttons page, where every key is under test, hold
-NAV+LEFT for 1 s instead.
-The title bar shows `USB` while a host has the device mounted.
+## Hardware test example (`examples/hwtest`)
 
 | Page | What it does | Keys |
 |---|---|---|
 | Screen | Full-screen red, green, blue, white, black, grey, cyan, magenta, yellow, then RGB/grey gradients, a grid with edge and corner markers, a checkerboard, and the 16 UI palette colours | LEFT/RIGHT (or UP/DOWN) previous/next, PLAY auto-cycle (1.5 s each) |
-| Buttons | Keys drawn in their physical layout. Held keys light up and tested keys turn green, with a count of keys tested so far. Also shows held key names and the raw bitmask | hold NAV+LEFT to leave |
+| Buttons | Keys drawn in their physical layout. Held keys light up and tested keys turn green, with a count of keys tested so far | hold NAV+LEFT to leave |
 | Audio | Test tone with note name, frequency and a volume bar | LEFT/RIGHT pitch +/-1 semitone, UP/DOWN volume +/-2 dB (-60..0 dBFS), PLAY on/off, ENTER waveform, EDIT L+R / L / R, ALT DAC level |
-| MIDI USB | Monitor for USB-MIDI: decoded log, in/out counts, clock BPM | PLAY thru on/off, ENTER test note C-4, EDIT clear log |
-| MIDI Serial | The same for TRS MIDI (UART0) | as above |
+| MIDI USB / MIDI Serial | Decoded log, in/out counts, clock BPM | PLAY thru on/off (echoes the port's input back out of the same port), ENTER test note C-4, EDIT clear log |
 | SD Card | Polls for a card every second. Shows type, capacity, maker, serial number, format and the first root entries | ENTER count free space, EDIT reload |
 | Firmware update | Reboots into the USB bootloader | ENTER confirm |
-
-MIDI thru echoes everything a port receives back out of the same port,
-byte for byte (SysEx and realtime included). Incoming lines in the log are
-white and messages you send are yellow. Clock and active sensing are counted
-rather than logged.
-
-The debug UART (GP24, 115200 baud) logs page changes and SD events. On the
-USB serial port, `b` reboots into the bootloader and `r` reboots.
-Serial monitor on macOS: `screen /dev/tty.usbmodem* 115200`.
-
-## Using the HAL in new code
-
-Link `pt_hal`, and keep stdio on UART since USB belongs to the HAL's CDC + MIDI
-device:
-
-```cmake
-add_executable(myapp main.cpp)
-target_link_libraries(myapp pt_hal)
-pico_enable_stdio_uart(myapp 1)
-pico_enable_stdio_usb(myapp 0)
-pico_add_extra_outputs(myapp)
-```
-
-Call `usb_device_task()` on every main-loop pass. SD access goes through SdFat:
-`SdFs sd; sd.begin(SD_CONFIG);` with `#include "SdFat.h"` and
-`#include "sd_sdio_config.h"`.
-
-Resources the HAL already claims: PIO0 SM0 (audio), PIO1 SM0-1 and all of
-PIO1's instruction memory (SDIO), DMA channels 0, 4 and 5, DMA_IRQ_0 and
-DMA_IRQ_1, UART0 and UART1, and SPI1.
 
 ## Changes from upstream
 

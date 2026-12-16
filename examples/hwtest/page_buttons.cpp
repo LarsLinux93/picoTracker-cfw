@@ -6,10 +6,12 @@
 //          [ ALT ] [ NAV ]
 //
 // Every key is part of the test, so going back needs NAV+LEFT held for 1 s.
-#include "page.h"
-#include "ui.h"
+#include "pages.h"
+#include "pt/ui.h"
 #include <stdio.h>
 #include <string.h>
+
+using namespace pt;
 
 namespace {
 
