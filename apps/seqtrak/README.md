@@ -3,9 +3,12 @@
 The picoTracker as a companion for the Yamaha SEQTRAK. The SEQTRAK is the
 USB host; the picoTracker is a USB MIDI device plugged into it.
 
-This is step 1 of the plan: a **monitor** that shows what the SEQTRAK sends
-and has a few test actions. It answers the hardware questions H1-H6 before
-the real features are built. All SEQTRAK knowledge comes from the official
+Pages:
+- **Monitor** (step 1 of the plan): shows what the SEQTRAK sends and has a
+  few test actions. It answers the hardware questions H1-H6.
+- **MIDI FX** (feature 3, first part): a MIDI router between the SEQTRAK and
+  TRS MIDI in/out, with midipal's arpeggiator, delay, scale processor and
+  chord memory on each route. All SEQTRAK knowledge comes from the official
 Data List and User Guide, through the
 [seqtrak-editor](https://github.com/LarsLinux93/seqtrak-editor) spec.
 
@@ -87,6 +90,53 @@ Sending clock here jitters by a few milliseconds, because it runs in the
 main loop. That is fine for the test; the real MIDI engine will run on the
 second core.
 
+## MIDI FX page
+
+The page has three levels. ALT always goes back one level.
+
+1. **Routes.** The top row is the clock. Below it are 4 routes, all off at
+   first.
+   - Clock row: ENTER switches between the SEQTRAK's clock and the
+     picoTracker's own clock. With its own clock, LEFT/RIGHT set the tempo
+     (hold ALT for steps of 10) and PLAY starts or stops it. The SEQTRAK
+     doesn't get that clock; it only drives the effects.
+   - Route rows: ENTER edits the route, EDIT turns it on or off.
+   - A route reads `1 ON  TRS * >SEQ 9  Arp`: from TRS, any channel
+     (`*`), to the SEQTRAK on channel 9 (SYNTH 2), through the
+     arpeggiator. `=` means the same channel it came in on.
+2. **Route.** Set on/off, from (SEQTRAK or TRS in) and channel, to (SEQTRAK
+   or TRS out) and channel, and up to 4 effects in order. LEFT/RIGHT change
+   the selected field. ENTER on an effect opens its settings.
+3. **Effect.** UP/DOWN pick a setting, LEFT/RIGHT change it.
+
+The four starting routes:
+
+| # | From | To | Effects |
+|---|---|---|---|
+| 1 | TRS in, any channel | SEQTRAK ch 9 (SYNTH 2) | none |
+| 2 | SEQTRAK ch 8 (SYNTH 1) | SEQTRAK ch 9 (SYNTH 2) | Arpeggio |
+| 3 | SEQTRAK ch 10 (DX) | TRS out ch 1 | none |
+| 4 | TRS in, any channel | TRS out, same channel | none |
+
+The arpeggiator and delay need a running clock: the SEQTRAK playing, or the
+picoTracker's own clock. Scale and chord work without one. Stopping the
+clock or changing a route releases every note the route has sent.
+
+### Testing without the SEQTRAK
+
+With a keyboard on TRS MIDI in and a synth on TRS MIDI out:
+
+1. MIDI FX: select the clock row, press ENTER for `own`, then PLAY.
+2. Open route 4, turn it on, set Effect 1 to Arpeggio and Effect 2 to
+   Delay. Hold a chord on the keyboard.
+3. Try Scale (Voice 2 = Mirror) and Chord (Record On, play a chord,
+   Record Off).
+
+## Licence
+
+This app links `lib/midifx` (midipal's effects, GPL-3.0-or-later), so the
+firmware is GPL-3.0-or-later. See [LICENSING.md](../../LICENSING.md).
+
 ## Layout
 
 ```
@@ -94,6 +144,10 @@ apps/seqtrak/
   main.cpp           menu
   monitor_page.cpp   the monitor
   help_page.cpp      key reference
+  fx_page.cpp        MIDI FX: clock, routes, effect settings
+  midi_hub.cpp       reads USB and TRS on every page, feeds the router
 lib/seqtrak/         SEQTRAK SysEx library (portable C++, no hardware)
+  test/run.sh        unit tests on a PC
+lib/midifx/          midipal effects + router (portable C++, GPL-3)
   test/run.sh        unit tests on a PC
 ```

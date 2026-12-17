@@ -111,7 +111,7 @@ void run(Page &homePage) {
     }
 
     current->update(keys);
-    if (!current->usesMidi()) {
+    if (config.discardUnusedMidi && !current->usesMidi()) {
       discardMidiInput();
     }
 

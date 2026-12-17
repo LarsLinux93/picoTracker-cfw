@@ -21,6 +21,9 @@ namespace pt {
 struct AppConfig {
   uint8_t brightness = 220;    // LCD backlight 0..255
   bool serialCommands = true;  // 'b' / 'r' on the USB serial port
+  // Throw away MIDI input on pages that don't set usesMidi(). Turn off when a
+  // background task reads MIDI itself.
+  bool discardUnusedMidi = true;
 };
 
 // Clocks, pins, debug UART, TRS MIDI input, LCD and USB.

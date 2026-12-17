@@ -9,7 +9,7 @@
 //           mute we sent, sound name read from the SEQTRAK
 //   17-21   log of everything else (CC, PC, SysEx, our own messages, TRS in)
 #include "board/platform.h"
-#include "midi_uart.h"
+#include "midi_hub.h"
 #include "pages.h"
 #include "pico/time.h"
 #include "pt/midi.h"
@@ -61,20 +61,20 @@ struct LogLine {
 class MonitorPage : public Page {
 public:
   const char *title() const override { return "SEQTRAK monitor"; }
-  bool usesMidi() const override { return true; }
   bool longBack() const override { return false; }
 
   void enter() override {
-    uint8_t p[4], b;
-    while (usb_midi_read_packet(p)) {
-    }
-    while (midi_uart_read_byte(&b)) {
-    }
     usbParser_.reset();
     trsParser_.reset();
+    hub::setListener(onByte); // the hub reads the ports and shows us bytes
   }
 
-  void exit() override { stopClock(); }
+  void exit() override {
+    hub::setListener(nullptr);
+    stopClock();
+  }
+
+  static void onByte(uint8_t port, uint8_t b);
 
   void update(const Keys &k) override {
     uint32_t now = millis();
@@ -97,8 +97,6 @@ public:
     }
 
     handleKeys(k, alt);
-    readUsb(now);
-    readTrs();
     serviceNameQueue(now);
     serviceClock();
 
@@ -334,23 +332,28 @@ private:
   }
 
   // ------------------------------------------------------------- receive
-  void readUsb(uint32_t now) {
-    uint8_t p[4];
-    while (usb_midi_read_packet(p)) {
-      int n = midi::usbPacketLength(p[0]);
-      for (int i = 0; i < n; i++) {
-        uint8_t b = p[1 + i];
-        if (sysex_.feed(b)) {
-          onSysex(now);
-        }
-        midi::Event e;
-        if (usbParser_.feed(b, e)) {
-          onUsbEvent(e, now);
-        }
-      }
+public:
+  void onUsbByte(uint8_t b) {
+    uint32_t now = millis();
+    if (sysex_.feed(b)) {
+      onSysex(now);
+    }
+    midi::Event e;
+    if (usbParser_.feed(b, e)) {
+      onUsbEvent(e, now);
     }
   }
 
+  void onTrsByte(uint8_t b) {
+    midi::Event e;
+    if (trsParser_.feed(b, e) && !e.isRealtime()) {
+      char desc[20];
+      midi::describe(e, desc, sizeof(desc));
+      log(CHARGFX_BLUE, "T< %s", desc);
+    }
+  }
+
+private:
   void onUsbEvent(const midi::Event &e, uint32_t now) {
     if (e.kind == midi::EV_SYSEX) {
       return; // handled by onSysex()
@@ -460,18 +463,6 @@ private:
     }
   }
 
-  void readTrs() {
-    uint8_t b;
-    while (midi_uart_read_byte(&b)) {
-      midi::Event e;
-      if (trsParser_.feed(b, e) && !e.isRealtime()) {
-        char desc[20];
-        midi::describe(e, desc, sizeof(desc));
-        log(CHARGFX_BLUE, "T< %s", desc);
-      }
-    }
-  }
-
   // ---------------------------------------------------------------- send
   bool sendSysex(const uint8_t *msg, size_t n, const char *what) {
     if (!n || !usb_midi_write(msg, (uint32_t)n)) {
@@ -536,6 +527,14 @@ private:
 };
 
 MonitorPage instance;
+
+void MonitorPage::onByte(uint8_t port, uint8_t b) {
+  if (port == hub::USB) {
+    instance.onUsbByte(b);
+  } else {
+    instance.onTrsByte(b);
+  }
+}
 } // namespace
 
 Page &monitorPage = instance;
