@@ -1,6 +1,6 @@
 pt_add_app(seqtrak
   NAME "picoTracker-seqtrak"
-  VERSION "0.2"
+  VERSION "0.3"
   SOURCES
     main.cpp
     monitor_page.cpp

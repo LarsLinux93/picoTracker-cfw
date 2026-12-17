@@ -34,7 +34,11 @@ PLAY 120.0 bpm   3.2.1             transport from the SEQTRAK's clock
 > T8 pattern 2 @3.2.1              TRS MIDI in (T<, blue)
 ```
 
-A track row lights up green for a moment on every note that arrives.
+A track row lights up green for a moment on every note that arrives. The
+pattern (P) and mute (M) columns follow what we sent, and also every
+Pattern Select or Mute change the SEQTRAK reports (`< PRM 30 5p 0F/29`).
+When reading sound names, a block with a bad checksum is logged with its
+address, and a sound without a name block shows `(no name)`.
 
 | Keys | What it does |
 |---|---|
@@ -45,6 +49,7 @@ A track row lights up green for a moment on every note that arrives.
 | EDIT | read the track's sound name (whole-sound dump request) |
 | ALT+EDIT | read all 11 sound names |
 | PLAY | send START and MIDI clock at 120 BPM; again sends STOP |
+| ALT+LEFT | ask the SEQTRAK for Pattern Select and Mute of all 11 tracks (parameter requests `30 5p 0F` and `30 5p 29`) |
 | ALT+UP | identity request (also sent once when the SEQTRAK connects) |
 | ALT+DOWN | turn on **USB MIDI Transmit System Exclusive** on the SEQTRAK (System `00 00 10` = On) |
 | NAV+LEFT | back to the menu |
@@ -85,6 +90,28 @@ the others make sense.
 8. **Extra.** Turn a few knobs on the SEQTRAK (volume, filter, master effect).
    Which CCs appear in the log? Plug a keyboard into TRS MIDI in: do its
    notes appear as blue `T<` lines?
+
+### Results (Chris, 2026-12-17)
+
+| # | Result |
+|---|---|
+| H1 | Detected. Names and checksums fine, except: sampler has bad checksums, drum kits and sampler show no name |
+| H2 | Notes arrive from all 11 tracks; tempo and play/stop arrive |
+| H3 | Muted tracks send no notes; tracks at volume 0 do. CC23 mute works |
+| H4 | Notes sent to a track play and are recorded in Record mode |
+| H5 | Pattern Select switches at once, without an echo. A pattern change on the SEQTRAK sends `PRM 30 5p 0F` |
+| H6 | The picoTracker can be the clock master |
+| Extra | Panel CCs are logged; TRS input works |
+
+### Follow-up checks (firmware 0.3)
+
+9. Press ALT+LEFT. Do `< PRM 30 5p 0F` and `30 5p 29` lines come back for
+   all tracks, and do the P and M columns fill in?
+10. Mute and unmute a track on the SEQTRAK itself. Does a `< PRM 30 5p 29`
+    line appear, and does the M column follow?
+11. Select the sampler track and a drum track that shows no name. Press
+    EDIT. Which addresses does the log show for `bad sum`, `> 256 bytes` or
+    `no name block`?
 
 Sending clock here jitters by a few milliseconds, because it runs in the
 main loop. That is fine for the test; the real MIDI engine will run on the
