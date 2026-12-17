@@ -45,6 +45,7 @@ add_subdirectory(lib/sd)
 add_subdirectory(lib/seqtrak)
 add_subdirectory(lib/modgen)
 add_subdirectory(lib/midifx)
+add_subdirectory(lib/song)
 
 if(PT_PLATFORM_STANDALONE)
   add_subdirectory(examples/hwtest)

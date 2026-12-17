@@ -208,6 +208,9 @@ private:
                                 ? hub::CLOCK_INTERNAL
                                 : hub::CLOCK_SEQTRAK);
       }
+      if (k.hit(KEY_EDIT)) {
+        hub::setClockOut(!hub::clockOut());
+      }
       return;
     }
     int r = sel_ - 1;
@@ -228,8 +231,9 @@ private:
     bool internal = hub::clockSource() == hub::CLOCK_INTERNAL;
     char clock[32];
     if (internal) {
-      snprintf(clock, sizeof(clock), "Clock: own %3u bpm %s", hub::bpm(),
-               hub::running() ? "PLAY" : "stop");
+      snprintf(clock, sizeof(clock), "Clock: own %3u bpm %s%s", hub::bpm(),
+               hub::running() ? "PLAY" : "stop",
+               hub::clockOut() ? " >SEQ" : "");
     } else {
       snprintf(clock, sizeof(clock), "Clock: SEQTRAK      %s",
                hub::running() ? "PLAY" : "stop");
@@ -270,7 +274,8 @@ private:
     ui::row(y++, ui::DIM, ui::BG, " %s", "");
     if (sel_ == 0) {
       ui::row(y, ui::DIM, ui::BG, " %s",
-              internal ? "LEFT/RIGHT tempo, PLAY run" : "ENTER: own clock");
+              internal ? "LEFT/RIGHT tempo  EDIT >SEQ on/off"
+                       : "ENTER: own clock");
     } else {
       ui::row(y, ui::DIM, ui::BG, " %d notes sounding",
               hub::router().soundingNotes(sel_ - 1));

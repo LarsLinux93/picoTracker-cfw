@@ -34,4 +34,19 @@ void startInternal();
 void stopInternal();
 bool running(); // the router's transport
 
+// With the own clock running, also send clock, start and stop to the
+// SEQTRAK, so it follows the picoTracker (hardware check H6).
+bool clockOut();
+void setClockOut(bool on);
+
+// Something else driven by the same transport as the router (song mode).
+class Clocked {
+public:
+  virtual ~Clocked() {}
+  virtual void clock() = 0;
+  virtual void start() = 0;
+  virtual void stop() = 0;
+};
+void addClocked(Clocked *c); // up to 4
+
 } // namespace hub

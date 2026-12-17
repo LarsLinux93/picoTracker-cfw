@@ -10,8 +10,11 @@ Pages:
   TRS MIDI in/out, with midipal's arpeggiator, delay, scale processor and
   chord memory on each route, plus CC modulators for automation: LFO,
   envelope, chaos, bouncing balls and fades, and note generators: Turing
-  machine, Euclid, ASR, Triads and Bytebeat (all from Ornament & Crime). All SEQTRAK knowledge comes from the official
-Data List and User Guide, through the
+  machine, Euclid, ASR, Triads and Bytebeat (all from Ornament & Crime).
+- **Song** (feature 4): rows of scenes (patterns, mutes, solo) with bars,
+  repeats and 4 automation lanes that jump or fade; songs on the SD card.
+
+All SEQTRAK knowledge comes from the official Data List and User Guide, through the
 [seqtrak-editor](https://github.com/LarsLinux93/seqtrak-editor) spec.
 
 ## Build and flash
@@ -141,8 +144,8 @@ The page has three levels. ALT always goes back one level.
    first.
    - Clock row: ENTER switches between the SEQTRAK's clock and the
      picoTracker's own clock. With its own clock, LEFT/RIGHT set the tempo
-     (hold ALT for steps of 10) and PLAY starts or stops it. The SEQTRAK
-     doesn't get that clock; it only drives the effects.
+     (hold ALT for steps of 10) and PLAY starts or stops it. EDIT turns
+     sending that clock to the SEQTRAK on or off (`>SEQ`, on by default).
    - Route rows: ENTER edits the route, EDIT turns it on or off.
    - A route reads `1 ON  TRS * >SEQ 9  Arp`: from TRS, any channel
      (`*`), to the SEQTRAK on channel 9 (SYNTH 2), through the
@@ -226,6 +229,61 @@ With a keyboard on TRS MIDI in and a synth on TRS MIDI out:
 3. Try Scale (Voice 2 = Mirror) and Chord (Record On, play a chord,
    Record Off).
 
+## Song page
+
+Song mode (feature 4): rows of scenes with bars, repeats and up to 4
+automation lanes. The engine and file format are described in
+[lib/song](../../lib/song/README.md).
+
+```
+ PLAY row 2/5 bar 3/4 rep 1/2       position
+ Settings, lanes, file 1            ENTER: settings and Save/Load
+  1 scene 1   4 bar x2  /=--        row: scene, bars, repeats, lanes
+> 2 scene 2   8 bar x1  ~---        > playing, * cued
+```
+
+Lane glyphs: `-` untouched, `=` set, `/` fade up, `\` fade down, `~` carry
+on from the current value.
+
+| Keys | Song level |
+|---|---|
+| UP / DOWN | pick the settings line or a row |
+| LEFT / RIGHT | the row's scene |
+| ENTER | edit the row (or the settings) |
+| ALT+ENTER | cue the row: jump there at the next bar line, or start there |
+| EDIT / ALT+EDIT | insert a copy of the row / delete it |
+| PLAY | start or stop the own clock |
+
+- **Row**: Scene (ENTER opens it), Bars, Repeats, and for each lane from,
+  to and shape. `-` keeps. Hold EDIT with LEFT/RIGHT for steps of 10.
+- **Scene**: pattern and mute for each track (EDIT+LEFT/RIGHT switches
+  column) and the solo track. ENTER sends the scene to the SEQTRAK now.
+- **Settings**: beats per bar, lead ticks, loop or stop at the end, own
+  clock to the SEQTRAK, the 4 lanes' targets (off, CC + channel, or a
+  track's volume), and the file: ENTER on Save or Load
+  (`/seqtrak/songs/song01.txt` to `song16.txt` on the SD card).
+
+The song runs on the same transport as the MIDI FX page: the SEQTRAK's
+clock, or the picoTracker's own clock (MIDI FX page, clock row). With the
+own clock, the picoTracker now also sends clock, start and stop to the
+SEQTRAK (EDIT on the clock row, or the Song settings, turns that off). For
+the SEQTRAK to follow it, its MIDI sync must accept external clock (User
+Guide, sync settings).
+
+### Hardware checks (firmware 0.6)
+
+13. Own clock, clock to SEQ on: press PLAY on the Song page. Does the
+    SEQTRAK start and follow the tempo?
+14. A song of two rows with different scenes, 1 bar each. Does the
+    SEQTRAK switch patterns exactly on the bar line? Does the new pattern
+    start from its first step, or carry on from the old position? If it
+    switches a step late or early, try Lead 0, 2 or 3 in the settings.
+15. A scene with a track muted, and a scene with a solo track. Do mute and
+    solo follow?
+16. Lane 1 = track volume of SYNTH 1, row 1 from 0 to 127 over 4 bars. Is
+    the fade smooth?
+17. Save to file 1, power off, Load file 1. Is the song back?
+
 ## Licence
 
 This app and our libraries are GPL-3.0-or-later. `lib/modgen` holds MIT
@@ -239,11 +297,15 @@ apps/seqtrak/
   monitor_page.cpp   the monitor
   help_page.cpp      key reference
   fx_page.cpp        MIDI FX: clock, routes, effect settings
+  song_page.cpp      Song: rows, scenes, lanes, settings, files
+  song_state.cpp     the song, its engine on the hub's transport, SD files
   midi_hub.cpp       reads USB and TRS on every page, feeds the router
 lib/seqtrak/         SEQTRAK SysEx library (portable C++, no hardware)
   test/run.sh        unit tests on a PC
 lib/modgen/          modulation sources and note generator cores (from O_C)
   test/run.sh        unit tests on a PC
 lib/midifx/          midipal effects, CC modulators, note generators, router
+  test/run.sh        unit tests on a PC
+lib/song/            song mode engine and file format
   test/run.sh        unit tests on a PC
 ```

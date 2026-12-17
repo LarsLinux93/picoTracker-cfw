@@ -32,6 +32,30 @@ midifx::Router &routerInstance() {
   return router;
 }
 pt::midi::Parser parsers[NUM_PORTS];
+Clocked *clocked[4] = {};
+bool sendClockOut = true;
+
+void sendRealtime(uint8_t b) { usb_midi_write(&b, 1); }
+
+// Transport to the router and everything else that follows it
+void doClock() {
+  routerInstance().clock();
+  for (Clocked *c : clocked) {
+    if (c) c->clock();
+  }
+}
+void doStart() {
+  for (Clocked *c : clocked) {
+    if (c) c->start();
+  }
+  routerInstance().start();
+}
+void doStop() {
+  routerInstance().stop();
+  for (Clocked *c : clocked) {
+    if (c) c->stop();
+  }
+}
 Listener listener = nullptr;
 
 ClockSource source = CLOCK_SEQTRAK;
@@ -55,11 +79,11 @@ void onEvent(uint8_t port, const pt::midi::Event &e) {
       return;
     }
     if (s == 0xF8) {
-      routerInstance().clock();
+      doClock();
     } else if (s == 0xFA || s == 0xFB) {
-      routerInstance().start();
+      doStart();
     } else if (s == 0xFC) {
-      routerInstance().stop();
+      doStop();
     }
     return;
   }
@@ -99,7 +123,8 @@ void task() {
   }
   while (internalRunning && ticksDue) {
     ticksDue--;
-    routerInstance().clock();
+    if (sendClockOut) sendRealtime(0xF8);
+    doClock();
   }
 }
 
@@ -113,7 +138,7 @@ void setClockSource(ClockSource s) {
     return;
   }
   stopInternal();
-  routerInstance().stop();
+  doStop();
   source = s;
 }
 
@@ -134,7 +159,8 @@ void startInternal() {
   }
   ticksDue = 0;
   internalRunning = true;
-  routerInstance().start();
+  if (sendClockOut) sendRealtime(0xFA);
+  doStart();
   // 24 ticks per quarter note: 60 s / bpm / 24 = 2.5 s / bpm
   add_repeating_timer_us(-(int64_t)(2500000 / tempo), onTimer, nullptr,
                          &timer);
@@ -146,9 +172,22 @@ void stopInternal() {
   }
   cancel_repeating_timer(&timer);
   internalRunning = false;
-  routerInstance().stop();
+  if (sendClockOut) sendRealtime(0xFC);
+  doStop();
 }
 
 bool running() { return routerInstance().running(); }
+
+bool clockOut() { return sendClockOut; }
+void setClockOut(bool on) { sendClockOut = on; }
+
+void addClocked(Clocked *c) {
+  for (Clocked *&slot : clocked) {
+    if (!slot) {
+      slot = c;
+      return;
+    }
+  }
+}
 
 } // namespace hub

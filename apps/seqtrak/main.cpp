@@ -8,18 +8,21 @@
 #include "pages.h"
 #include "pt/app.h"
 #include "pt/menu.h"
+#include "song_state.h"
 
 int main() {
   pt::AppConfig config;
   config.discardUnusedMidi = false; // the hub reads MIDI on every page
   pt::init(config);
   hub::init();
+  songs::init();
   pt::setBackgroundTask(hub::task);
 
   static const pt::MenuItem items[] = {
       {"Monitor", "SEQTRAK MIDI monitor and tests", &monitorPage},
       {"Keys", "Key reference for the monitor", &keysPage},
-      {"MIDI FX", "Router, arpeggiator, delay, scale", &fxPage},
+      {"MIDI FX", "Router, effects, modulators, generators", &fxPage},
+      {"Song", "Scenes, bars, repeats, automation", &songPage},
       pt::MenuItem::separator(),
       {"Firmware update", "Reboot to USB bootloader (UF2)",
        &pt::firmwareUpdatePage()},
