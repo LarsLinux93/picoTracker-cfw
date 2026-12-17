@@ -11,6 +11,7 @@
 //   effect   UP/DOWN setting, LEFT/RIGHT change. ALT back.
 #include "midi_hub.h"
 #include "midifx/effects.h"
+#include "midifx/modulators.h"
 #include "pages.h"
 #include "pt/ui.h"
 #include <stdio.h>
@@ -23,19 +24,46 @@ namespace {
 const int kRoutes = 4;
 const int kSlots = midifx::kMaxChain;
 
-enum FxType { FX_NONE, FX_ARP, FX_DELAY, FX_SCALE, FX_CHORD, FX_TYPES };
-const char *const kFxNames[FX_TYPES] = {"-", "Arpeggio", "Delay", "Scale",
-                                        "Chord"};
-const char *const kFxShort[FX_TYPES] = {"", "Arp", "Dly", "Scl", "Chd"};
+enum FxType {
+  FX_NONE, FX_ARP, FX_DELAY, FX_SCALE, FX_CHORD,
+  FX_LFO, FX_ENV, FX_CHAOS, FX_BALLS, FX_FADE, // CC modulators
+  FX_TYPES
+};
+const char *const kFxNames[FX_TYPES] = {
+    "-",   "Arpeggio", "Delay", "Scale", "Chord",
+    "LFO", "Envelope", "Chaos", "Balls", "Fade"};
+const char *const kFxShort[FX_TYPES] = {"",    "Arp", "Dly", "Scl", "Chd",
+                                        "LFO", "Env", "Cha", "Bal", "Fad"};
 
 // Every slot owns one instance of each effect, so switching types keeps the
-// settings and needs no heap. About 1.3 KB per slot.
+// settings and needs no heap. About 1.9 KB per slot.
 struct Slot {
   uint8_t type = FX_NONE;
   midifx::Arpeggiator arp;
   midifx::Delay delay;
   midifx::ScaleProcessor scale;
   midifx::ChordMemory chord;
+  midifx::LfoMod lfo;
+  midifx::EnvMod env;
+  midifx::ChaosMod chaos;
+  midifx::BallsMod balls;
+  midifx::FadeMod fade;
+
+  midifx::Modulator *modulator() {
+    switch (type) {
+    case FX_LFO:
+      return &lfo;
+    case FX_ENV:
+      return &env;
+    case FX_CHAOS:
+      return &chaos;
+    case FX_BALLS:
+      return &balls;
+    case FX_FADE:
+      return &fade;
+    }
+    return nullptr;
+  }
 
   midifx::Effect *effect() {
     switch (type) {
@@ -48,7 +76,7 @@ struct Slot {
     case FX_CHORD:
       return &chord;
     }
-    return nullptr;
+    return modulator();
   }
 };
 
@@ -366,8 +394,23 @@ private:
       ui::row(y + i, s ? ui::BG : ui::TEXT, s ? ui::TEXT : ui::BG,
               " %-10s %s", fx->paramInfo(i).name, value);
     }
-    for (int i = fx->numParams(); i < 12; i++) {
-      ui::row(y + i, ui::TEXT, ui::BG, "%s", "");
+    // Modulators: the values last sent, one per output, under the settings
+    char sent[40] = "";
+    if (midifx::Modulator *mod = slots[route_][slot_].modulator()) {
+      int len = snprintf(sent, sizeof(sent), " sent");
+      for (uint8_t o = 0; o < mod->get(midifx::Modulator::OUTS); o++) {
+        int v = mod->lastSent(o);
+        if (v < 0) {
+          len += snprintf(sent + len, sizeof(sent) - len, "%s", "   -");
+        } else {
+          len += snprintf(sent + len, sizeof(sent) - len, "%4d", v);
+        }
+      }
+    }
+    for (int i = fx->numParams(); i <= midifx::Effect::kMaxParams; i++) {
+      bool line = i == fx->numParams() + 1;
+      ui::row(y + i, line ? ui::FAINT : ui::TEXT, ui::BG, "%s",
+              line ? sent : "");
     }
     ui::footer(char_indicator_leftNoRight_s char_indicator_rightNoLeft_s
                " change  ALT back");

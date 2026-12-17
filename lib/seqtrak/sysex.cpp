@@ -1,3 +1,5 @@
+// Copyright 2026 the picoTracker SEQTRAK firmware authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "seqtrak/sysex.h"
 
 namespace seqtrak {

@@ -1,6 +1,6 @@
 # pt_seqtrak: Yamaha SEQTRAK SysEx framing (Data List p.111-116 and the
 # seqtrak-editor spec). Plain C++, no hardware dependencies, so it also builds
-# on a PC for the unit tests in test/.
+# on a PC for the unit tests in test/. GPL-3.0-or-later (see LICENSING.md).
 add_library(pt_seqtrak INTERFACE)
 target_sources(pt_seqtrak INTERFACE ${CMAKE_CURRENT_LIST_DIR}/sysex.cpp)
 target_include_directories(pt_seqtrak INTERFACE ${CMAKE_CURRENT_LIST_DIR}/include)

@@ -5,7 +5,8 @@ MIDI effects ported from [midipal](https://github.com/pichenettes/midipal)
 chains of them. Plain C++ with no hardware code, so it builds on a PC for the
 tests and could be reused in other projects under the same licence.
 
-**Licence: GPL-3.0-or-later** ([COPYING](COPYING)). Every ported file keeps
+**Licence: GPL-3.0-or-later** ([COPYING](COPYING)). It uses `lib/modgen`,
+whose ported files are MIT. Every ported file keeps
 midipal's copyright notice and says what changed. See
 [LICENSING.md](../../LICENSING.md) for what this means for the firmware.
 
@@ -29,6 +30,15 @@ What changed in the port:
   router chooses channels, and the app supplies the clock.
 - Settings are `Effect` parameters (name, range, labels). A menu can edit any
   effect, and a preset can store it as a list of numbers.
+
+## CC modulators (`modulators.h`, our own code)
+
+`LfoMod`, `EnvMod`, `ChaosMod`, `BallsMod` and `FadeMod` wrap the sources in
+[lib/modgen](../modgen/README.md) as effects that send control changes on
+each clock tick. They share six parameters (CC, Ch, Min, Max, Outs, Next),
+send a CC only when its 7-bit value changes, pass all messages through and
+use incoming notes as a gate or trigger. See the app's README for the
+settings of each.
 
 ## Effect interface (`effect.h`)
 
@@ -63,4 +73,5 @@ lib/midifx/test/run.sh
 
 The tests cover routing and channel filters, arpeggiator timing and
 direction, delay timing and velocity, the scale processor (every note lands
-on the scale), chord memory and recording, chaining, and releasing notes.
+on the scale), chord memory and recording, chaining, releasing notes, and
+the modulators (range, outputs on channels or CCs, envelope gating, fades).

@@ -1,3 +1,6 @@
+// Copyright 2026 the picoTracker SEQTRAK firmware authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // Yamaha SEQTRAK System Exclusive messages: build, parse and check them.
 //
 // Sources: SEQTRAK Data List p.111-116 (message formats) and the
@@ -38,6 +41,9 @@ inline Address usbSysexTransmit() { return {0x00, 0x00, 0x10}; }
 inline Address trackGeneral(uint8_t part, uint8_t offset) {
   return {0x30, (uint8_t)(0x50 | part), offset};
 }
+// Project Common / General, parameter at `offset`.
+// Solo Track = offset 0x68 (0 = off, 1..11 = track 1..11).
+inline Address projectGeneral(uint8_t offset) { return {0x30, 0x40, offset}; }
 // Sound Common / Name block of part p (100 bytes of packed name).
 inline Address soundName(uint8_t part) { return {0x31, part, 0x00}; }
 // Bulk Header / Footer of the sound edit buffer of part p. A Dump Request
@@ -47,6 +53,7 @@ inline Address soundEditFooter(uint8_t part) { return {0x12, 0x02, part}; }
 
 static const uint8_t TRACK_PATTERN_SELECT = 0x0F;
 static const uint8_t TRACK_MUTE = 0x29;
+static const uint8_t PROJECT_SOLO_TRACK = 0x68;
 
 // --- Building messages. Each writes into `out` and returns its length. ---
 
