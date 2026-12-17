@@ -23,7 +23,10 @@ lib/ui/       pt_ui     app shell (pt::init/run), Page, MenuPage, keys,
 lib/midi/     pt_midi   MIDI parser, message decoding, note names
 lib/sd/       pt_sd     SD slot: detection, mounting, card info
 lib/SdFat/              SdFat 2.3.1 as vendored by upstream (FAT + exFAT)
+lib/seqtrak/  pt_seqtrak  Yamaha SEQTRAK SysEx: build, parse, checksum, names
+                        (portable C++; unit tests in lib/seqtrak/test)
 examples/hwtest/        hardware test app (menu of test pages)
+apps/seqtrak/           SEQTRAK companion app (see its README)
 templates/blank/        starting point for a new app project
 ```
 
@@ -160,7 +163,9 @@ cmake -S . -B build -G Ninja
 ninja -C build
 ```
 
-This produces `build/examples/hwtest/hwtest.uf2`. In VS Code, Compile Project
+This produces `build/examples/hwtest/hwtest.uf2` and
+`build/apps/seqtrak/seqtrak.uf2`. Run the SEQTRAK library's unit tests on a
+PC with `lib/seqtrak/test/run.sh`. In VS Code, Compile Project
 works here too. The Run and Debug buttons are meant for app projects (they
 look for an executable named after the project).
 
