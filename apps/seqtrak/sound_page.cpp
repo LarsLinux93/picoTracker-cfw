@@ -146,7 +146,7 @@ public:
     const seqtrak::BlockDef &b = *v.block;
     char name[24];
     const seqtrak::BlockDef *nb = seqtrak::findBlock("sound_name");
-    seqtrak::decodeName(image_.data(*nb, 0), 100, name, sizeof(name));
+    image_.format(*nb, 0, nb->params[0], name, sizeof(name));
     ui::row(kRowTrack, ui::ACCENT, ui::BG, " Track %d %-8s %s", part_ + 1,
             kTrackNames[part_],
             image_.received(*nb, 0) ? (name[0] ? name : "(empty)") : "-");
@@ -173,16 +173,21 @@ public:
         continue;
       }
       const seqtrak::ParamDef &p = b.params[i];
-      char value[16];
-      if (p.kind == seqtrak::ValueKind::String) {
-        snprintf(value, sizeof(value), "%.10s", name);
-      } else {
-        seqtrak::formatValue(p, image_.get(b, v.index, p), value,
-                             sizeof(value));
-      }
+      // Insertion effect parameters: named by the current effect type
+      const seqtrak::ParamDef *m = image_.meaning(b, v.index, p);
+      char value[24];
+      image_.format(b, v.index, p, value, sizeof(value));
       bool s = i == param_;
-      ui::row(kRowParams + r, s ? ui::BG : ui::TEXT, s ? ui::TEXT : ui::BG,
-              " %-19.19s %10.10s", p.name, value);
+      chargfx_color_t fg = m ? ui::TEXT : ui::FAINT;
+      char label[24];
+      if (m) {
+        snprintf(label, sizeof(label), "%s", m->name);
+      } else {
+        snprintf(label, sizeof(label), "(%s)", p.name);
+      }
+      // 14 columns of name, 16 of value: wave and effect names are long
+      ui::row(kRowParams + r, s ? ui::BG : fg, s ? fg : ui::BG,
+              " %-14.14s %16.16s", label, value);
     }
     ui::footer(char_key_enter_s " read  " char_key_edit_s "+" char_indicator_leftRight_s
                " send  ALT+" char_indicator_leftRight_s " track");
@@ -222,8 +227,9 @@ private:
   void change(int d) {
     const View &v = views_[view_];
     const seqtrak::ParamDef &p = v.block->params[param_];
-    if (p.kind == seqtrak::ValueKind::String) {
-      return;
+    if (p.kind == seqtrak::ValueKind::String ||
+        !image_.meaning(*v.block, v.index, p)) {
+      return; // the name, or an effect parameter the type doesn't use
     }
     int32_t raw = image_.get(*v.block, v.index, p) + d;
     uint8_t msg[seqtrak::MAX_MESSAGE];

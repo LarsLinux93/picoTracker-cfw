@@ -65,6 +65,49 @@ const BlockDef *blockAt(const Address &a, uint8_t &part, uint8_t &index) {
   return nullptr;
 }
 
+const NameTable *findTable(const char *id) {
+  if (!id) {
+    return nullptr;
+  }
+  for (int i = 0; i < kNumNameTables; i++) {
+    if (strcmp(kNameTables[i].id, id) == 0) {
+      return &kNameTables[i];
+    }
+  }
+  return nullptr;
+}
+
+const char *tableName(const NameTable &t, int32_t raw) {
+  int32_t i = raw - t.base;
+  if (i < 0 || i >= t.count) {
+    return nullptr;
+  }
+  return t.names[i];
+}
+
+const EffectType *findEffectType(int32_t raw) {
+  for (int i = 0; i < kNumEffectTypes; i++) {
+    const EffectType &t = kEffectTypes[i];
+    if (((int32_t)t.msb << 7 | t.lsb) == raw) {
+      return &t;
+    }
+  }
+  return nullptr;
+}
+
+const ParamDef *effectParam(const EffectType &type, int no) {
+  if (type.singleList < 0 || type.singleList >= kNumEffectParamLists) {
+    return nullptr;
+  }
+  const EffectParamList &l = kEffectParamLists[type.singleList];
+  for (int i = 0; i < l.count; i++) {
+    if (l.params[i].offset == no) {
+      return &l.params[i];
+    }
+  }
+  return nullptr;
+}
+
 // Bits per data byte of an encoding: 7, or 4 for the nibble encodings
 static int bitsPerByte(Encoding e) {
   return (e == Encoding::U8Nibbles || e == Encoding::U16Nibbles) ? 4 : 7;
@@ -183,13 +226,48 @@ void formatValue(const ParamDef &p, int32_t raw, char *out, size_t size) {
     out[n] = 0;
     return;
   }
-  case ValueKind::EffectType:
-    snprintf(out, size, "%ld/%ld", (long)(raw >> 7), (long)(raw & 0x7F));
+  case ValueKind::EffectType: {
+    const EffectType *t = findEffectType(raw);
+    if (t) {
+      snprintf(out, size, "%s", t->name);
+    } else {
+      snprintf(out, size, "%ld/%ld", (long)(raw >> 7), (long)(raw & 0x7F));
+    }
     return;
+  }
+  case ValueKind::Table: {
+    const NameTable *t = findTable(p.table);
+    const char *name = t ? tableName(*t, raw) : nullptr;
+    if (name) {
+      // A unit goes after a bare number ("30.0" s, "8.0k" Hz), not after
+      // a word ("THRU(20)", "Off", "1000.0ms")
+      const char *unit = p.unit ? p.unit : t->unit;
+      size_t n = strlen(name);
+      char last = n ? name[n - 1] : 0;
+      bool bare = (last >= '0' && last <= '9') || last == 'k';
+      snprintf(out, size, "%s%s", name, unit && bare ? unit : "");
+    } else {
+      snprintf(out, size, "#%ld", (long)raw);
+    }
+    return;
+  }
+  case ValueKind::Balance: {
+    // 1 = D63>W, 64 = D=W, 127 = D<W63 (unit = the two letters)
+    char l = p.unit ? p.unit[0] : 'D', r = p.unit ? p.unit[1] : 'W';
+    int d = raw - 64;
+    if (d == 0) {
+      snprintf(out, size, "%c=%c", l, r);
+    } else if (d < 0) {
+      snprintf(out, size, "%c%d>%c", l, -d, r);
+    } else {
+      snprintf(out, size, "%c<%c%d", l, r, d);
+    }
+    return;
+  }
   case ValueKind::String:
     out[0] = 0;
     return;
-  default: // Table, EffectParam, EffectTemplate: the raw number for now
+  default: // EffectParam (type unknown here), EffectTemplate, Raw
     snprintf(out, size, "#%ld", (long)raw);
     return;
   }

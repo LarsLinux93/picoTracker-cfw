@@ -6,5 +6,6 @@ target_sources(pt_seqtrak INTERFACE
   ${CMAKE_CURRENT_LIST_DIR}/sysex.cpp
   ${CMAKE_CURRENT_LIST_DIR}/params.cpp
   ${CMAKE_CURRENT_LIST_DIR}/params_gen.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/tables_gen.cpp
   ${CMAKE_CURRENT_LIST_DIR}/sound_image.cpp)
 target_include_directories(pt_seqtrak INTERFACE ${CMAKE_CURRENT_LIST_DIR}/include)

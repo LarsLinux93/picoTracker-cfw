@@ -136,14 +136,78 @@ static void testFormat() {
   CHECK(text(param(osc, "alternate_group"), 3, "3"));
   CHECK(text(param(osc, "element_group_number"), 0, "1"));
   CHECK(text(param(osc, "wave_select"), 1, "User"));
-  CHECK(text(param(osc, "wave_number"), 37, "#37"));
+  CHECK(text(param(osc, "wave_number"), 37, "EP3 Soft2+"));
+  CHECK(text(param(osc, "wave_number"), 4000, "#4000"));
   CHECK(text(param(osc, "lfo_box_switch"), 5, "1-3"));
   CHECK(text(param(osc, "pitch_key_follow_sensitivity"), 96, "100%"));
   CHECK(text(param(osc, "pitch_key_follow_sensitivity"), 65, "3.125%"));
   CHECK(text(param(lfo, "lfo_hold_time"), 127, "Hold"));
   CHECK(text(param(block("sound_insertion_b"), "insertion_b_type"), 13 * 128 + 47,
-             "13/47"));
+             "LP-HP FILTER"));
+  CHECK(text(param(block("sound_insertion_a"), "insertion_a_type"), 1 * 128 + 2,
+             "SPX HALL"));
+  CHECK(text(param(block("sound_insertion_a"), "insertion_a_type"), 127 * 128,
+             "127/0"));
+  CHECK(text(param(gen, "3bandeq_low_frequency"), 64, "84.0Hz"));
+  CHECK(text(param(lfo, "lfo_box1_destination"), 0,
+             "Insertion Effect A Parameter 1"));
+  CHECK(text(param(block("sound_arpeggiator"), "arp_template"), 1, "Up"));
   CHECK(text(param(block("dx_operator"), "freq_mode"), 1, "FIXED"));
+}
+
+static void testEffects() {
+  // Insertion A = SPX HALL (Data List p.61, parameters p.64)
+  static SoundImage img;
+  img.reset(7);
+  const BlockDef &ins = block("sound_insertion_a");
+  uint8_t msg[MAX_MESSAGE];
+  img.set(ins, 0, param(ins, "insertion_a_type"), 1 * 128 + 2, msg);
+  const ParamDef &p1 = param(ins, "insertion_a_parameter_1");
+  const ParamDef *m = img.meaning(ins, 0, p1);
+  CHECK(m && strcmp(m->name, "Reverb Time") == 0);
+  const ParamDef *m10 = img.meaning(ins, 0, param(ins, "insertion_a_parameter_10"));
+  CHECK(m10 && strcmp(m10->name, "Dry/Wet Balance") == 0);
+  CHECK(m10 && text(*m10, 64, "D=W") && text(*m10, 1, "D63>W") &&
+        text(*m10, 127, "D<W63"));
+  // A parameter SPX HALL doesn't use
+  CHECK(img.meaning(ins, 0, param(ins, "insertion_a_parameter_24")) == nullptr);
+  char out[32];
+  img.format(ins, 0, param(ins, "insertion_a_parameter_24"), out, sizeof(out));
+  CHECK(strcmp(out, "-") == 0);
+  // Reverb Time by data assign table 4
+  img.set(ins, 0, p1, 0, msg);
+  img.format(ins, 0, p1, out, sizeof(out));
+  const NameTable *t4 = findTable("effect_data_assign/4");
+  CHECK(t4 && strcmp(tableName(*t4, 0), "0.3") == 0);
+  CHECK(strcmp(out, "0.3s") == 0);
+  // set() clamps to the effect parameter's own range (0..69)
+  img.set(ins, 0, p1, 500, msg);
+  CHECK(img.get(ins, 0, p1) == 69);
+
+  // Every effect type's list exists; every table a parameter names exists
+  for (int i = 0; i < kNumEffectTypes; i++) {
+    CHECK(kEffectTypes[i].singleList < kNumEffectParamLists);
+    CHECK(kEffectTypes[i].sendList < kNumEffectParamLists);
+  }
+  for (int i = 0; i < kNumEffectParamLists; i++) {
+    for (int j = 0; j < kEffectParamLists[i].count; j++) {
+      const ParamDef &p = kEffectParamLists[i].params[j];
+      CHECK(p.kind != ValueKind::Table || findTable(p.table));
+    }
+  }
+  for (int i = 0; i < kNumSoundBlocks; i++) {
+    for (int j = 0; j < kSoundBlocks[i].numParams; j++) {
+      const ParamDef &p = kSoundBlocks[i].params[j];
+      CHECK(p.kind != ValueKind::Table || findTable(p.table));
+    }
+  }
+
+  // The wave name of a User wave
+  const BlockDef &osc = block("awm_element_osc");
+  img.set(osc, 0, param(osc, "wave_select"), 1, msg);
+  img.set(osc, 0, param(osc, "wave_number"), 5, msg);
+  img.format(osc, 0, param(osc, "wave_number"), out, sizeof(out));
+  CHECK(strcmp(out, "User 5") == 0);
 }
 
 static void testEncodings() {
@@ -246,6 +310,7 @@ int main() {
   testTables();
   testAddresses();
   testFormat();
+  testEffects();
   testEncodings();
   testDefaults();
   testImage();

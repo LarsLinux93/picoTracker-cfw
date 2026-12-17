@@ -45,6 +45,16 @@ public:
   size_t set(const BlockDef &b, uint8_t index, const ParamDef &p, int32_t raw,
              uint8_t *out, uint8_t device = 0);
 
+  // Value text that may depend on other values of the sound: insertion
+  // effect parameters (by the block's effect type), user waves, the name
+  void format(const BlockDef &b, uint8_t index, const ParamDef &p, char *out,
+              size_t size) const;
+  // For an insertion effect parameter: what it is for the block's current
+  // effect type (name, range, display), or nullptr if the type has no such
+  // parameter. Any other parameter: itself.
+  const ParamDef *meaning(const BlockDef &b, uint8_t index,
+                          const ParamDef &p) const;
+
   // Bulk dumps received since reset(), and how many this part has
   bool received(const BlockDef &b, uint8_t index) const;
   int receivedCount() const;

@@ -302,8 +302,15 @@ tables on hardware before the real editor screens are built.
 
 Row 3 counts the blocks received against the blocks the spec lists for
 that track. A block that has not arrived shows its init values and the
-word `init`. Wave numbers, LFO destinations, EQ frequencies, arpeggio
-types and effect types show as numbers (`#37`) for now.
+word `init`. Values show as the Data List gives them: wave names, effect
+types, LFO destinations, arpeggio templates, EQ frequencies in Hz, and the
+effect parameters under their own names for the current effect type
+(Reverb Time `2.5s`, Dry/Wet `D=W`). An effect parameter the type doesn't
+use shows `-` and can't be changed. Still shown as raw numbers, because
+the Data List gives no unit for them: AWM2 EG and LFO times, DX EG rates
+and levels, and 8 effect parameters without a value table (LP-HP FILTER
+cutoff and resonance, BIT CRUSHER sample rates, BEAT REPEAT play speed,
+noise gate attack/release, 2 Band EQ Q).
 
 SysEx transmit must be on (Monitor page, ALT+DOWN).
 
