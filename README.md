@@ -25,6 +25,8 @@ lib/sd/       pt_sd     SD slot: detection, mounting, card info
 lib/SdFat/              SdFat 2.3.1 as vendored by upstream (FAT + exFAT)
 lib/seqtrak/  pt_seqtrak  Yamaha SEQTRAK SysEx: build, parse, checksum, names
                         (portable C++; unit tests in lib/seqtrak/test)
+lib/midifx/   pt_midifx   MIDI effects ported from midipal + router
+                        (GPL-3.0-or-later; unit tests in lib/midifx/test)
 examples/hwtest/        hardware test app (menu of test pages)
 apps/seqtrak/           SEQTRAK companion app (see its README)
 templates/blank/        starting point for a new app project
@@ -79,7 +81,9 @@ and its `CMakeLists.txt` declares the firmware with
   - NAV+LEFT returns to the home page. Pages where `longBack()` is true need
     it held for 1 s.
   - The title bar shows `USB` while a computer has the device mounted.
-  - Incoming MIDI is discarded unless the current page sets `usesMidi()`.
+  - Incoming MIDI is discarded unless the current page sets `usesMidi()`,
+    or the app sets `AppConfig::discardUnusedMidi = false` because a
+    background task reads MIDI itself.
   - `ownsDisplay()` pages draw on the LCD directly, with no title bar or
     automatic text refresh.
 - `pt::open(page)` / `pt::back()` switch pages. `pt::setBackgroundTask(fn)`
@@ -164,8 +168,11 @@ ninja -C build
 ```
 
 This produces `build/examples/hwtest/hwtest.uf2` and
-`build/apps/seqtrak/seqtrak.uf2`. Run the SEQTRAK library's unit tests on a
-PC with `lib/seqtrak/test/run.sh`. In VS Code, Compile Project
+`build/apps/seqtrak/seqtrak.uf2`. Run the unit tests on a PC with
+`lib/seqtrak/test/run.sh` and `lib/midifx/test/run.sh`.
+
+Licences differ by folder: see [LICENSING.md](LICENSING.md). The SEQTRAK
+firmware is GPL-3.0-or-later because it uses the midipal effects. In VS Code, Compile Project
 works here too. The Run and Debug buttons are meant for app projects (they
 look for an executable named after the project).
 

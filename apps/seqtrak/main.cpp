@@ -1,16 +1,25 @@
 // SEQTRAK app: the picoTracker as a companion for the Yamaha SEQTRAK, which
-// hosts it over USB MIDI. Step 1 of the plan: a monitor page that answers
-// the hardware questions (see README.md).
+// hosts it over USB MIDI. See README.md.
+//
+// Copyright 2026 the picoTracker SEQTRAK firmware authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// (it links lib/midifx, which is GPL-3.0-or-later)
+#include "midi_hub.h"
 #include "pages.h"
 #include "pt/app.h"
 #include "pt/menu.h"
 
 int main() {
-  pt::init();
+  pt::AppConfig config;
+  config.discardUnusedMidi = false; // the hub reads MIDI on every page
+  pt::init(config);
+  hub::init();
+  pt::setBackgroundTask(hub::task);
 
   static const pt::MenuItem items[] = {
       {"Monitor", "SEQTRAK MIDI monitor and tests", &monitorPage},
       {"Keys", "Key reference for the monitor", &keysPage},
+      {"MIDI FX", "Router, arpeggiator, delay, scale", &fxPage},
       pt::MenuItem::separator(),
       {"Firmware update", "Reboot to USB bootloader (UF2)",
        &pt::firmwareUpdatePage()},

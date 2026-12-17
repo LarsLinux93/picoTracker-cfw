@@ -9,7 +9,7 @@
 //           mute we sent, sound name read from the SEQTRAK
 //   17-21   log of everything else (CC, PC, SysEx, our own messages, TRS in)
 #include "board/platform.h"
-#include "midi_uart.h"
+#include "midi_hub.h"
 #include "pages.h"
 #include "pico/time.h"
 #include "pt/midi.h"
@@ -61,20 +61,20 @@ struct LogLine {
 class MonitorPage : public Page {
 public:
   const char *title() const override { return "SEQTRAK monitor"; }
-  bool usesMidi() const override { return true; }
   bool longBack() const override { return false; }
 
   void enter() override {
-    uint8_t p[4], b;
-    while (usb_midi_read_packet(p)) {
-    }
-    while (midi_uart_read_byte(&b)) {
-    }
     usbParser_.reset();
     trsParser_.reset();
+    hub::setListener(onByte); // the hub reads the ports and shows us bytes
   }
 
-  void exit() override { stopClock(); }
+  void exit() override {
+    hub::setListener(nullptr);
+    stopClock();
+  }
+
+  static void onByte(uint8_t port, uint8_t b);
 
   void update(const Keys &k) override {
     uint32_t now = millis();
@@ -97,9 +97,8 @@ public:
     }
 
     handleKeys(k, alt);
-    readUsb(now);
-    readTrs();
     serviceNameQueue(now);
+    serviceStateRequests(now);
     serviceClock();
 
     // Incoming clock rate over 1 s windows
@@ -196,6 +195,9 @@ private:
         askedIdentityAt_ = millis() + 200; // then ask again
       } else if (k.hit(KEY_ENTER)) {
         toggleMute();
+      } else if (k.hit(KEY_LEFT)) {
+        stateRequest_ = 0;
+        log(ui::INFO, "asking pattern + mute of 11 tracks");
       } else if (k.hit(KEY_EDIT)) {
         nameQueue_ = (1u << seqtrak::NUM_TRACKS) - 1;
         log(ui::INFO, "reading all 11 sound names");
@@ -302,6 +304,25 @@ private:
     }
   }
 
+  void serviceStateRequests(uint32_t now) {
+    if (stateRequest_ < 0 || (int32_t)(now - stateNextAt_) < 0) {
+      return;
+    }
+    int part = stateRequest_ / 2;
+    uint8_t offset = (stateRequest_ & 1) ? seqtrak::TRACK_MUTE
+                                         : seqtrak::TRACK_PATTERN_SELECT;
+    uint8_t msg[seqtrak::MAX_MESSAGE];
+    size_t n = seqtrak::parameterRequest(
+        msg, seqtrak::trackGeneral((uint8_t)part, offset));
+    if (usb_midi_write(msg, n)) {
+      stateRequest_++;
+      if (stateRequest_ >= 2 * seqtrak::NUM_TRACKS) {
+        stateRequest_ = -1;
+      }
+    }
+    stateNextAt_ = now + 10;
+  }
+
   void sendIdentityRequest() {
     uint8_t msg[8];
     sendSysex(msg, seqtrak::identityRequest(msg), "identity request");
@@ -331,26 +352,32 @@ private:
     nameWait_ = part;
     nameDeadline_ = now + kNameTimeoutMs;
     blocks_ = badBlocks_ = 0;
+    gotName_ = false;
   }
 
   // ------------------------------------------------------------- receive
-  void readUsb(uint32_t now) {
-    uint8_t p[4];
-    while (usb_midi_read_packet(p)) {
-      int n = midi::usbPacketLength(p[0]);
-      for (int i = 0; i < n; i++) {
-        uint8_t b = p[1 + i];
-        if (sysex_.feed(b)) {
-          onSysex(now);
-        }
-        midi::Event e;
-        if (usbParser_.feed(b, e)) {
-          onUsbEvent(e, now);
-        }
-      }
+public:
+  void onUsbByte(uint8_t b) {
+    uint32_t now = millis();
+    if (sysex_.feed(b)) {
+      onSysex(now);
+    }
+    midi::Event e;
+    if (usbParser_.feed(b, e)) {
+      onUsbEvent(e, now);
     }
   }
 
+  void onTrsByte(uint8_t b) {
+    midi::Event e;
+    if (trsParser_.feed(b, e) && !e.isRealtime()) {
+      char desc[20];
+      midi::describe(e, desc, sizeof(desc));
+      log(CHARGFX_BLUE, "T< %s", desc);
+    }
+  }
+
+private:
   void onUsbEvent(const midi::Event &e, uint32_t now) {
     if (e.kind == midi::EV_SYSEX) {
       return; // handled by onSysex()
@@ -400,7 +427,14 @@ private:
     (void)now;
     sysexSeen_ = true;
     if (sysex_.overflowed()) {
-      log(ui::WARN, "< SysEx too long, dropped");
+      // Keep the address of a long bulk dump: F0 43 0n 7F 1C bh bl 0C ah am al
+      const uint8_t *d = sysex_.data();
+      if (d[1] == 0x43 && (d[2] & 0xF0) == 0 && d[7] == 0x0C) {
+        log(ui::WARN, "< BLK %02X %02X %02X > %u bytes, dropped", d[8], d[9],
+            d[10], (unsigned)seqtrak::MAX_MESSAGE);
+      } else {
+        log(ui::WARN, "< SysEx too long, dropped");
+      }
       return;
     }
     seqtrak::Message m = seqtrak::parse(sysex_.data(), sysex_.length());
@@ -417,12 +451,29 @@ private:
       onBulk(m);
       return;
     case seqtrak::Kind::Parameter:
+      onParameter(m);
       log(ui::TEXT, "< PRM %02X %02X %02X = %02X%s", a.high, a.mid, a.low,
           m.dataLength ? m.data[0] : 0, m.dataLength > 1 ? ".." : "");
       return;
     default:
       log(ui::DIM, "< SysEx %u bytes", (unsigned)sysex_.length());
       return;
+    }
+  }
+
+  // Track General: Pattern Select and Mute, sent by the SEQTRAK when they
+  // change on the device, or in answer to a parameter request.
+  void onParameter(const seqtrak::Message &m) {
+    const seqtrak::Address &a = m.address;
+    uint8_t part = a.mid & 0x0F;
+    if (a.high != 0x30 || (a.mid & 0xF0) != 0x50 ||
+        part >= seqtrak::NUM_TRACKS || !m.dataLength) {
+      return;
+    }
+    if (a.low == seqtrak::TRACK_PATTERN_SELECT && m.data[0] < 6) {
+      tracks_[part].pattern = m.data[0];
+    } else if (a.low == seqtrak::TRACK_MUTE) {
+      tracks_[part].muted = m.data[0] != 0;
     }
   }
 
@@ -433,12 +484,15 @@ private:
       blocks_++;
       if (!m.checksumOk) {
         badBlocks_++;
+        log(ui::WARN, "< T%d bad sum %02X %02X %02X %ub", nameWait_ + 1,
+            a.high, a.mid, a.low, (unsigned)m.dataLength);
       }
     }
     // Sound Common / Name of the part we asked for
     if (mine && a.high == 0x31 && a.mid == nameWait_ && a.low == 0 &&
         m.checksumOk) {
       Track &tr = tracks_[nameWait_];
+      gotName_ = true;
       seqtrak::decodeName(m.data, m.dataLength < 100 ? m.dataLength : 100,
                           tr.sound, sizeof(tr.sound));
       if (!tr.sound[0]) {
@@ -448,6 +502,11 @@ private:
     }
     // Bulk Footer of the sound edit buffer we asked for: done
     if (mine && a.high == 0x12 && a.mid == 0x02 && a.low == nameWait_) {
+      if (!gotName_) {
+        strcpy(tracks_[nameWait_].sound, "(no name)");
+        log(ui::WARN, "< T%d: no name block 31 %02X 00", nameWait_ + 1,
+            nameWait_);
+      }
       log(badBlocks_ ? ui::WARN : ui::OK, "< T%d: %d blocks, %d bad sum",
           nameWait_ + 1, blocks_, badBlocks_);
       nameWait_ = -1;
@@ -457,18 +516,6 @@ private:
       log(m.checksumOk ? ui::DIM : ui::WARN, "< BLK %02X %02X %02X %ub %s",
           a.high, a.mid, a.low, (unsigned)m.dataLength,
           m.checksumOk ? "ok" : "BAD SUM");
-    }
-  }
-
-  void readTrs() {
-    uint8_t b;
-    while (midi_uart_read_byte(&b)) {
-      midi::Event e;
-      if (trsParser_.feed(b, e) && !e.isRealtime()) {
-        char desc[20];
-        midi::describe(e, desc, sizeof(desc));
-        log(CHARGFX_BLUE, "T< %s", desc);
-      }
     }
   }
 
@@ -522,6 +569,12 @@ private:
   int nameWait_ = -1;      // part whose dump is coming in
   uint32_t nameDeadline_ = 0;
   int blocks_ = 0, badBlocks_ = 0;
+  bool gotName_ = false;
+
+  // Parameter requests for Pattern Select and Mute of every track, sent one
+  // per pass so the USB buffer never overflows: index 0..21, -1 = idle
+  int stateRequest_ = -1;
+  uint32_t stateNextAt_ = 0;
 
   bool running_ = false;
   uint32_t clocksIn_ = 0, posTicks_ = 0;
@@ -536,6 +589,14 @@ private:
 };
 
 MonitorPage instance;
+
+void MonitorPage::onByte(uint8_t port, uint8_t b) {
+  if (port == hub::USB) {
+    instance.onUsbByte(b);
+  } else {
+    instance.onTrsByte(b);
+  }
+}
 } // namespace
 
 Page &monitorPage = instance;

@@ -4,3 +4,4 @@
 
 extern pt::Page &monitorPage;
 extern pt::Page &keysPage;
+extern pt::Page &fxPage;

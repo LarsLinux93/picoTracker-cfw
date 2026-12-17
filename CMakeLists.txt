@@ -43,6 +43,7 @@ add_subdirectory(lib/ui)
 add_subdirectory(lib/midi)
 add_subdirectory(lib/sd)
 add_subdirectory(lib/seqtrak)
+add_subdirectory(lib/midifx)
 
 if(PT_PLATFORM_STANDALONE)
   add_subdirectory(examples/hwtest)

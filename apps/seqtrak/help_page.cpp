@@ -20,6 +20,7 @@ const Line kLines[] = {
     {"ALT+EDIT", "read all 11 names"},
     {"PLAY", "send START + clock"},
     {"", "120 bpm; again: STOP"},
+    {"ALT+LEFT", "read pattern + mute"},
     {"ALT+UP", "identity request"},
     {"ALT+DOWN", "turn on USB SysEx"},
     {"", "transmit on SEQTRAK"},
@@ -38,8 +39,8 @@ public:
     }
     y++;
     ui::text(1, y++, "Track rows: notes in, last", ui::DIM);
-    ui::text(1, y++, "note, pattern sent (P), mute", ui::DIM);
-    ui::text(1, y++, "sent (M), sound name.", ui::DIM);
+    ui::text(1, y++, "note, pattern (P), mute (M),", ui::DIM);
+    ui::text(1, y++, "sound name.", ui::DIM);
     ui::footer(" NAV+LEFT back");
   }
 };
