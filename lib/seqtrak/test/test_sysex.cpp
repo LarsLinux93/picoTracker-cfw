@@ -1,3 +1,6 @@
+// Copyright 2026 the picoTracker SEQTRAK firmware authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // Unit tests for lib/seqtrak, run on a PC (no picoTracker needed):
 //
 //   lib/seqtrak/test/run.sh

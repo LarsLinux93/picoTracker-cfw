@@ -20,7 +20,7 @@ const Line kLines[] = {
     {"ALT+EDIT", "read all 11 names"},
     {"PLAY", "send START + clock"},
     {"", "120 bpm; again: STOP"},
-    {"ALT+LEFT", "read pattern + mute"},
+    {"ALT+LEFT", "read pattern/mute/solo"},
     {"ALT+UP", "identity request"},
     {"ALT+DOWN", "turn on USB SysEx"},
     {"", "transmit on SEQTRAK"},

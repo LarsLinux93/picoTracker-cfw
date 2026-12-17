@@ -6,7 +6,7 @@
 //   row 2   identity / SysEx status
 //   row 3   transport: who sends the clock, tempo, bar.beat.step
 //   5-15    the 11 tracks: notes received, last note, pattern we selected,
-//           mute we sent, sound name read from the SEQTRAK
+//           M = muted, S = the solo track, sound name read from the SEQTRAK
 //   17-21   log of everything else (CC, PC, SysEx, our own messages, TRS in)
 #include "board/platform.h"
 #include "midi_hub.h"
@@ -158,7 +158,7 @@ public:
               i == sel_ ? '>' : ' ', i + 1, kTrackNames[i],
               (unsigned long)(tr.notes % 10000), note,
               tr.pattern < 0 ? '-' : (char)('1' + tr.pattern),
-              tr.muted ? 'M' : ' ',
+              soloTrack_ == i + 1 ? 'S' : (tr.muted ? 'M' : ' '),
               nameWait_ == i ? "..." : tr.sound);
     }
     ui::hline(0, kRowLog - 1, ui::W);
@@ -197,7 +197,7 @@ private:
         toggleMute();
       } else if (k.hit(KEY_LEFT)) {
         stateRequest_ = 0;
-        log(ui::INFO, "asking pattern + mute of 11 tracks");
+        log(ui::INFO, "asking pattern, mute, solo");
       } else if (k.hit(KEY_EDIT)) {
         nameQueue_ = (1u << seqtrak::NUM_TRACKS) - 1;
         log(ui::INFO, "reading all 11 sound names");
@@ -308,15 +308,21 @@ private:
     if (stateRequest_ < 0 || (int32_t)(now - stateNextAt_) < 0) {
       return;
     }
-    int part = stateRequest_ / 2;
-    uint8_t offset = (stateRequest_ & 1) ? seqtrak::TRACK_MUTE
-                                         : seqtrak::TRACK_PATTERN_SELECT;
+    // Pattern and mute of each track, then the project's solo track
+    seqtrak::Address a;
+    if (stateRequest_ < 2 * seqtrak::NUM_TRACKS) {
+      int part = stateRequest_ / 2;
+      uint8_t offset = (stateRequest_ & 1) ? seqtrak::TRACK_MUTE
+                                           : seqtrak::TRACK_PATTERN_SELECT;
+      a = seqtrak::trackGeneral((uint8_t)part, offset);
+    } else {
+      a = seqtrak::projectGeneral(seqtrak::PROJECT_SOLO_TRACK);
+    }
     uint8_t msg[seqtrak::MAX_MESSAGE];
-    size_t n = seqtrak::parameterRequest(
-        msg, seqtrak::trackGeneral((uint8_t)part, offset));
+    size_t n = seqtrak::parameterRequest(msg, a);
     if (usb_midi_write(msg, n)) {
       stateRequest_++;
-      if (stateRequest_ >= 2 * seqtrak::NUM_TRACKS) {
+      if (stateRequest_ > 2 * seqtrak::NUM_TRACKS) {
         stateRequest_ = -1;
       }
     }
@@ -461,10 +467,16 @@ private:
     }
   }
 
-  // Track General: Pattern Select and Mute, sent by the SEQTRAK when they
+  // Track General: Pattern Select and Mute, and Project Solo Track, sent by the SEQTRAK when they
   // change on the device, or in answer to a parameter request.
   void onParameter(const seqtrak::Message &m) {
     const seqtrak::Address &a = m.address;
+    if (a.high == 0x30 && a.mid == 0x40 &&
+        a.low == seqtrak::PROJECT_SOLO_TRACK && m.dataLength &&
+        m.data[0] <= seqtrak::NUM_TRACKS) {
+      soloTrack_ = m.data[0];
+      return;
+    }
     uint8_t part = a.mid & 0x0F;
     if (a.high != 0x30 || (a.mid & 0xF0) != 0x50 ||
         part >= seqtrak::NUM_TRACKS || !m.dataLength) {
@@ -574,6 +586,7 @@ private:
   // Parameter requests for Pattern Select and Mute of every track, sent one
   // per pass so the USB buffer never overflows: index 0..21, -1 = idle
   int stateRequest_ = -1;
+  int soloTrack_ = -1;      // Project Solo Track: 0 off, 1..11, -1 unknown
   uint32_t stateNextAt_ = 0;
 
   bool running_ = false;

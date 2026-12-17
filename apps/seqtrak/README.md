@@ -8,7 +8,8 @@ Pages:
   few test actions. It answers the hardware questions H1-H6.
 - **MIDI FX** (feature 3, first part): a MIDI router between the SEQTRAK and
   TRS MIDI in/out, with midipal's arpeggiator, delay, scale processor and
-  chord memory on each route. All SEQTRAK knowledge comes from the official
+  chord memory on each route, plus CC modulators for automation: LFO,
+  envelope, chaos, bouncing balls and fades (from Ornament & Crime). All SEQTRAK knowledge comes from the official
 Data List and User Guide, through the
 [seqtrak-editor](https://github.com/LarsLinux93/seqtrak-editor) spec.
 
@@ -26,7 +27,7 @@ SEQTRAK v1.3  SysEx in: yes        identity reply, SysEx seen
 PLAY 120.0 bpm   3.2.1             transport from the SEQTRAK's clock
 --------------------------------
   1 KICK      12 C-4  P- kicks04   notes received, last note,
- ...                               pattern we sent (P), mute we sent (M),
+ ...                               pattern (P), mute (M) or solo (S),
 > 8 SYNTH 1   40 E-4  P2M lead03   sound name read from the SEQTRAK
  ...
 --------------------------------
@@ -37,6 +38,8 @@ PLAY 120.0 bpm   3.2.1             transport from the SEQTRAK's clock
 A track row lights up green for a moment on every note that arrives. The
 pattern (P) and mute (M) columns follow what we sent, and also every
 Pattern Select or Mute change the SEQTRAK reports (`< PRM 30 5p 0F/29`).
+The solo track shows `S` in place of the mute column; it follows the
+project's Solo Track parameter (`30 40 68`, 0 = off, 1-11 = track).
 When reading sound names, a block with a bad checksum is logged with its
 address, and a sound without a name block shows `(no name)`.
 
@@ -49,7 +52,7 @@ address, and a sound without a name block shows `(no name)`.
 | EDIT | read the track's sound name (whole-sound dump request) |
 | ALT+EDIT | read all 11 sound names |
 | PLAY | send START and MIDI clock at 120 BPM; again sends STOP |
-| ALT+LEFT | ask the SEQTRAK for Pattern Select and Mute of all 11 tracks (parameter requests `30 5p 0F` and `30 5p 29`) |
+| ALT+LEFT | ask the SEQTRAK for Pattern Select and Mute of all 11 tracks and the Solo Track (parameter requests `30 5p 0F`, `30 5p 29` and `30 40 68`) |
 | ALT+UP | identity request (also sent once when the SEQTRAK connects) |
 | ALT+DOWN | turn on **USB MIDI Transmit System Exclusive** on the SEQTRAK (System `00 00 10` = On) |
 | NAV+LEFT | back to the menu |
@@ -113,6 +116,18 @@ the others make sense.
     EDIT. Which addresses does the log show for `bad sum`, `> 256 bytes` or
     `no name block`?
 
+Results (Chris, 2026-12-17, firmware 0.3): 9 and 10 work as expected.
+11: the drum kit and sampler tracks read with no bad sums now, but the name
+stays empty. That matches the browser editor's finding that a drum kit's
+name block is empty; where the SEQTRAK keeps kit and sampler names is not
+in the Data List.
+
+### Follow-up check (firmware 0.4)
+
+12. Press ALT+LEFT with a track soloed on the SEQTRAK. Does a
+    `< PRM 30 40 68` line come back and does that track show `S`? Then
+    solo another track on the SEQTRAK: does `S` move without ALT+LEFT?
+
 Sending clock here jitters by a few milliseconds, because it runs in the
 main loop. That is fine for the test; the real MIDI engine will run on the
 second core.
@@ -145,6 +160,35 @@ The four starting routes:
 | 3 | SEQTRAK ch 10 (DX) | TRS out ch 1 | none |
 | 4 | TRS in, any channel | TRS out, same channel | none |
 
+### Modulators
+
+Five more effect types send control changes instead of changing notes. They
+run on the clock (24 ticks per quarter note) and send a CC only when its
+value changes. Notes pass through them, so they can sit in a chain after
+other effects, and notes can trigger them.
+
+| Type | What it does | Main settings |
+|---|---|---|
+| LFO | Four-output wavetable LFO (O_C "Quadraturia") | Cycle 1/16 to 16 bars, Shape (17 waves morphed), ShpSprd, Phase (spread between outputs), Couple, Rate B/C/D (multiples of A), Retrig on note |
+| Envelope | Multistage envelope (O_C "Piqued"), gated by incoming notes | Mode ADSR / AD / AR / Loop, Attack, Decay, Release (0 to 16 bars), Sustain, a shape per segment (11 shapes) |
+| Chaos | Lorenz and Rössler attractors (O_C "Lorenz") | Speed, Rho/c, which signal goes to each output, Reset off / on start / on note |
+| Balls | Bouncing ball (O_C "Dialectic Ping Pong"), thrown on start and by each note | Gravity, Bounce, Height, Throw, Repeat after n bounces |
+| Fade | One ramp from Min to Max | Length, Shape, Once / PingPong / Loop, Trigger on start / note / both |
+
+Every modulator starts with the same six settings: **CC** number, **Ch**
+(channel), **Min** and **Max** (Min above Max turns it upside down), **Outs**
+(1-4 outputs) and **Next** (outputs go to Ch, Ch+1, ... or to CC, CC+1, ...).
+Under the settings, `sent` shows the value last sent on each output.
+
+Some SEQTRAK CCs to try (User Guide 18.3): 7 volume of a track (channel =
+track), 102-106 master effects on channel 1, 107-109 single effect,
+110-115 reverb and delay. Example: route TRS in, any channel -> SEQTRAK,
+**same** channel, with an LFO on CC 7, Ch 8, Outs 3, Next Ch+1, Phase 30:
+the volumes of SYNTH 1, SYNTH 2 and DX swell in turn. The route's "to"
+channel, if set, overrides the modulator's channel, so set it to `=` when
+outputs go to several channels. A route with only modulators needs no
+input; it runs whenever the clock runs.
+
 The arpeggiator and delay need a running clock: the SEQTRAK playing, or the
 picoTracker's own clock. Scale and chord work without one. Stopping the
 clock or changing a route releases every note the route has sent.
@@ -161,8 +205,8 @@ With a keyboard on TRS MIDI in and a synth on TRS MIDI out:
 
 ## Licence
 
-This app links `lib/midifx` (midipal's effects, GPL-3.0-or-later), so the
-firmware is GPL-3.0-or-later. See [LICENSING.md](../../LICENSING.md).
+This app and our libraries are GPL-3.0-or-later. `lib/modgen` holds MIT
+files from Ornament & Crime, which keep their notice. See [LICENSING.md](../../LICENSING.md).
 
 ## Layout
 
@@ -175,6 +219,8 @@ apps/seqtrak/
   midi_hub.cpp       reads USB and TRS on every page, feeds the router
 lib/seqtrak/         SEQTRAK SysEx library (portable C++, no hardware)
   test/run.sh        unit tests on a PC
-lib/midifx/          midipal effects + router (portable C++, GPL-3)
+lib/modgen/          LFO, envelope, chaos, balls, fade (from O_C)
+  test/run.sh        unit tests on a PC
+lib/midifx/          midipal effects, CC modulators, router (portable C++)
   test/run.sh        unit tests on a PC
 ```

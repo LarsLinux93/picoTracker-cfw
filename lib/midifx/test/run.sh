@@ -4,6 +4,7 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 lib="$here/.."
 out="${TMPDIR:-/tmp}/midifx_tests"
-${CXX:-g++} -std=c++17 -Wall -Wextra -I "$lib/include" "$lib"/*.cpp \
-  "$here/test_midifx.cpp" -o "$out"
+modgen="$lib/../modgen"
+${CXX:-g++} -std=c++17 -Wall -Wextra ${CXXFLAGS:-} -I "$lib/include" -I "$modgen/include" \
+  "$lib"/*.cpp "$modgen"/*.cpp "$here/test_midifx.cpp" -o "$out"
 "$out"

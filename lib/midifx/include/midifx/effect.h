@@ -36,7 +36,7 @@ struct ParamInfo {
 
 class Effect {
 public:
-  static const uint8_t kMaxParams = 12;
+  static const uint8_t kMaxParams = 16;
 
   virtual ~Effect() {}
   virtual const char *name() const = 0;

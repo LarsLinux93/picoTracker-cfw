@@ -12,5 +12,7 @@ target_sources(pt_midifx INTERFACE
   ${CMAKE_CURRENT_LIST_DIR}/scale_processor.cpp
   ${CMAKE_CURRENT_LIST_DIR}/chord_memory.cpp
   ${CMAKE_CURRENT_LIST_DIR}/router.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/modulators.cpp
 )
 target_include_directories(pt_midifx INTERFACE ${CMAKE_CURRENT_LIST_DIR}/include)
+target_link_libraries(pt_midifx INTERFACE pt_modgen)

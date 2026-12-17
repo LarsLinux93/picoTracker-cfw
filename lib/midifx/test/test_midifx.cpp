@@ -3,6 +3,7 @@
 //
 // Unit tests for lib/midifx, run on a PC: lib/midifx/test/run.sh
 #include "midifx/effects.h"
+#include "midifx/modulators.h"
 #include "midifx/notes.h"
 #include "midifx/router.h"
 #include <stdio.h>
@@ -270,6 +271,138 @@ static void testConstraint() {
   CHECK(Transpose(5, -12) == 5);
 }
 
+static std::vector<Sent> ccs(const Capture &cap) {
+  std::vector<Sent> r;
+  for (const Sent &s : cap.sent) {
+    if (s.m.type() == 0xB0) {
+      r.push_back(s);
+    }
+  }
+  return r;
+}
+
+static void testLfoMod() {
+  // One-bar LFO on CC 102, ch 1, range 20..100: sweeps the range once a bar,
+  // sends only changes, nothing while stopped.
+  Capture cap;
+  Router r(cap);
+  LfoMod lfo;
+  lfo.set(Modulator::MIN, 20);
+  lfo.set(Modulator::MAX, 100);
+  r.setRoute(0, route(TRS, kAnyChannel, USB, kSameChannel));
+  r.addEffect(0, &lfo);
+  runTicks(r, cap, 10);
+  CHECK(cap.sent.empty());
+  r.start();
+  runTicks(r, cap, 192);
+  std::vector<Sent> c = ccs(cap);
+  CHECK(c.size() > 40);
+  int lo = 127, hi = 0;
+  bool changesOnly = true;
+  for (size_t i = 0; i < c.size(); i++) {
+    CHECK(c[i].m.status == 0xB0 && c[i].m.data1 == 102);
+    lo = c[i].m.data2 < lo ? c[i].m.data2 : lo;
+    hi = c[i].m.data2 > hi ? c[i].m.data2 : hi;
+    if (i && c[i].m.data2 == c[i - 1].m.data2) changesOnly = false;
+  }
+  CHECK(lo <= 22 && hi >= 97 && lo >= 20 && hi <= 100);
+  CHECK(changesOnly);
+  // Four outputs on channels 1-4
+  cap.sent.clear();
+  lfo.set(Modulator::OUTS, 4);
+  lfo.set(LfoMod::PHASE, 32);
+  runTicks(r, cap, 24);
+  bool seen[4] = {};
+  for (const Sent &s : ccs(cap)) {
+    if (s.m.channel() < 4) seen[s.m.channel()] = true;
+  }
+  CHECK(seen[0] && seen[1] && seen[2] && seen[3]);
+  // CC+1 spreads over CC numbers instead
+  cap.sent.clear();
+  lfo.set(Modulator::NEXT, 1);
+  runTicks(r, cap, 24);
+  bool cc105 = false;
+  for (const Sent &s : ccs(cap)) {
+    CHECK(s.m.channel() == 0);
+    cc105 |= s.m.data1 == 105;
+  }
+  CHECK(cc105);
+}
+
+static void testEnvMod() {
+  // Notes pass through and gate the envelope: attack 1/16 (6 ticks) to 127,
+  // decay to sustain 64, release to 0 after the note ends.
+  Capture cap;
+  Router r(cap);
+  EnvMod env;
+  env.set(EnvMod::ATTACK_SHAPE, modgen::ENV_SHAPE_LINEAR);
+  r.setRoute(0, route(TRS, kAnyChannel, USB, kSameChannel));
+  r.addEffect(0, &env);
+  r.start();
+  runTicks(r, cap, 4);
+  CHECK(ccs(cap).empty() || ccs(cap).back().m.data2 == 0);
+  r.input(TRS, Msg::noteOn(0, 60, 100));
+  CHECK(cap.noteOns().size() == 1);
+  int peak = 0;
+  for (int i = 0; i < 8; i++) {
+    runTicks(r, cap, 1);
+    peak = env.lastSent(0) > peak ? env.lastSent(0) : peak;
+  }
+  CHECK(peak == 127);
+  runTicks(r, cap, 60);
+  CHECK(env.lastSent(0) >= 62 && env.lastSent(0) <= 66);
+  r.input(TRS, Msg::noteOff(0, 60));
+  runTicks(r, cap, 40);
+  CHECK(env.lastSent(0) == 0);
+}
+
+static void testChaosAndBalls() {
+  Capture cap;
+  Router r(cap);
+  ChaosMod chaos;
+  chaos.set(ChaosMod::SPEED, 100);
+  BallsMod balls;
+  balls.set(Modulator::CC, 103);
+  r.setRoute(0, route(TRS, kAnyChannel, USB, kSameChannel));
+  r.addEffect(0, &chaos);
+  r.addEffect(0, &balls);
+  r.start();
+  runTicks(r, cap, 4 * 96);
+  int lo[2] = {127, 127}, hi[2] = {0, 0}, n[2] = {};
+  for (const Sent &s : ccs(cap)) {
+    int k = s.m.data1 == 103;
+    n[k]++;
+    lo[k] = s.m.data2 < lo[k] ? s.m.data2 : lo[k];
+    hi[k] = s.m.data2 > hi[k] ? s.m.data2 : hi[k];
+  }
+  CHECK(n[0] > 20 && hi[0] - lo[0] > 50);  // chaos wanders widely
+  CHECK(n[1] > 20 && hi[1] >= 120 && lo[1] == 0); // the ball lands
+  printf("  chaos: %d CCs %d..%d, balls: %d CCs %d..%d\n", n[0], lo[0], hi[0],
+         n[1], lo[1], hi[1]);
+}
+
+static void testFadeMod() {
+  Capture cap;
+  Router r(cap);
+  FadeMod fade;
+  fade.set(Modulator::MIN, 100);
+  fade.set(Modulator::MAX, 0); // fade out
+  fade.set(FadeMod::LENGTH, 8); // 1 bar
+  r.setRoute(0, route(TRS, kAnyChannel, USB, kSameChannel));
+  r.addEffect(0, &fade);
+  r.start();
+  runTicks(r, cap, 1);
+  CHECK(fade.lastSent(0) == 100);
+  runTicks(r, cap, 47);
+  CHECK(fade.lastSent(0) >= 48 && fade.lastSent(0) <= 52);
+  runTicks(r, cap, 60);
+  CHECK(fade.lastSent(0) == 0);
+  // PingPong comes back up
+  fade.set(FadeMod::MODE, FadeMod::PING_PONG);
+  runTicks(r, cap, 96);
+  CHECK(fade.lastSent(0) == 100);
+}
+
 int main() {
   Random::Seed(1);
   testConstraint();
@@ -280,6 +413,10 @@ int main() {
   testScale();
   testChord();
   testChain();
+  testLfoMod();
+  testEnvMod();
+  testChaosAndBalls();
+  testFadeMod();
   if (failures) {
     printf("%d check(s) failed\n", failures);
     return 1;
