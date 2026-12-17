@@ -40,6 +40,14 @@ send a CC only when its 7-bit value changes, pass all messages through and
 use incoming notes as a gate or trigger. See the app's README for the
 settings of each.
 
+## Note generators (`generators.h`, our own code)
+
+`TuringGen`, `EuclidGen`, `AsrGen`, `TriadGen` and `ByteBeatGen` play notes
+on the clock from the cores in lib/modgen. They share five parameters (Ch,
+Step, Gate %, Velo, Thru), place melodies on midipal's scales with
+`Constraint`, and release their own notes after the gate time, on stop and
+on reset.
+
 ## Effect interface (`effect.h`)
 
 - `process(msg, out)`: gets every channel message routed to the effect, and
@@ -74,4 +82,5 @@ lib/midifx/test/run.sh
 The tests cover routing and channel filters, arpeggiator timing and
 direction, delay timing and velocity, the scale processor (every note lands
 on the scale), chord memory and recording, chaining, releasing notes, and
-the modulators (range, outputs on channels or CCs, envelope gating, fades).
+the modulators (range, outputs on channels or CCs, envelope gating, fades)
+and the note generators (timing, loops, scales, canon taps, chords).

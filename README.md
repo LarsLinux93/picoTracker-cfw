@@ -25,7 +25,7 @@ lib/sd/       pt_sd     SD slot: detection, mounting, card info
 lib/SdFat/              SdFat 2.3.1 as vendored by upstream (FAT + exFAT)
 lib/seqtrak/  pt_seqtrak  Yamaha SEQTRAK SysEx: build, parse, checksum, names
                         (portable C++, GPL-3; unit tests in lib/seqtrak/test)
-lib/modgen/   pt_modgen   LFO, envelope, chaos, bouncing ball, fade, ported
+lib/modgen/   pt_modgen   LFO, envelope, chaos, balls, fade, note generators,
                         from Ornament & Crime (unit tests in lib/modgen/test)
 lib/midifx/   pt_midifx   MIDI effects ported from midipal, CC modulators,
                         router (GPL-3; unit tests in lib/midifx/test)

@@ -9,7 +9,8 @@ Pages:
 - **MIDI FX** (feature 3, first part): a MIDI router between the SEQTRAK and
   TRS MIDI in/out, with midipal's arpeggiator, delay, scale processor and
   chord memory on each route, plus CC modulators for automation: LFO,
-  envelope, chaos, bouncing balls and fades (from Ornament & Crime). All SEQTRAK knowledge comes from the official
+  envelope, chaos, bouncing balls and fades, and note generators: Turing
+  machine, Euclid, ASR, Triads and Bytebeat (all from Ornament & Crime). All SEQTRAK knowledge comes from the official
 Data List and User Guide, through the
 [seqtrak-editor](https://github.com/LarsLinux93/seqtrak-editor) spec.
 
@@ -189,6 +190,28 @@ channel, if set, overrides the modulator's channel, so set it to `=` when
 outputs go to several channels. A route with only modulators needs no
 input; it runs whenever the clock runs.
 
+### Note generators
+
+Five effect types play notes on the clock. Put one on a route whose "to"
+is the SEQTRAK track that should play them, or `=` with the generator's
+own channel.
+
+| Type | What it does | Main settings |
+|---|---|---|
+| Turing | A looping shift register; each step may flip a bit, so the melody repeats with changes (O_C "Turing machine") | Length 3-32 steps, Chance (0 = locked loop, 127 = always new), Rhythm (every step, or only when bit 1 / bits 1-2 are set), Low, Range, Root, Scale |
+| Euclid | Beats spread evenly over Steps, on one note: drums | Steps 1-32, Beats, Rotate, Note (36 = C1), Accent on the first beat |
+| ASR | Analog shift register (O_C "CopierMaschine"): each step samples the last incoming note (or an internal Turing machine) and plays it back later on up to 4 voices, as a canon | Index (steps between voices), Spacing, Freeze + Hold (loop the last n notes), Transp, Outs, Next (Ch+1 or a chord on one channel), Root, Scale |
+| Triads | A chord moved each step by a neo-Riemannian transform (O_C "Harrington 1200") | Root, Start major/minor, T1-T4 (a 4-step cycle of -, P, L, R, N, S, H or Random), Invert, Follow (an incoming note sets the root), Bass |
+| Bytebeat | 16 one-line 8-bit equations of a counter, read as a melody | Equation, P0-P2, Stride (how far the counter moves per step), Loop 4-64 steps, Rest (low values are rests), Low, Range, Root, Scale |
+
+Every generator starts with **Ch** (output channel), **Step** (note length
+grid, 1/16 by default), **Gate %**, **Velo** and **Thru** (whether incoming
+notes also pass on; off by default, so an ASR or Triads route can listen to
+a track without doubling it).
+
+Example: SEQTRAK ch 8 (SYNTH 1) -> SEQTRAK `=`, ASR with Ch 9, Outs 2,
+Index 3: SYNTH 2 and DX echo SYNTH 1's melody, 4 and 9 sixteenths later.
+
 The arpeggiator and delay need a running clock: the SEQTRAK playing, or the
 picoTracker's own clock. Scale and chord work without one. Stopping the
 clock or changing a route releases every note the route has sent.
@@ -219,8 +242,8 @@ apps/seqtrak/
   midi_hub.cpp       reads USB and TRS on every page, feeds the router
 lib/seqtrak/         SEQTRAK SysEx library (portable C++, no hardware)
   test/run.sh        unit tests on a PC
-lib/modgen/          LFO, envelope, chaos, balls, fade (from O_C)
+lib/modgen/          modulation sources and note generator cores (from O_C)
   test/run.sh        unit tests on a PC
-lib/midifx/          midipal effects, CC modulators, router (portable C++)
+lib/midifx/          midipal effects, CC modulators, note generators, router
   test/run.sh        unit tests on a PC
 ```

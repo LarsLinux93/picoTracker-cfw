@@ -3,6 +3,7 @@
 //
 // Unit tests for lib/midifx, run on a PC: lib/midifx/test/run.sh
 #include "midifx/effects.h"
+#include "midifx/generators.h"
 #include "midifx/modulators.h"
 #include "midifx/notes.h"
 #include "midifx/router.h"
@@ -403,6 +404,125 @@ static void testFadeMod() {
   CHECK(fade.lastSent(0) == 100);
 }
 
+static RouteConfig genRoute() { return route(TRS, kAnyChannel, USB, kSameChannel); }
+
+static void testEuclidGen() {
+  // 8 steps, 3 beats, 1/16: notes on steps 0, 3, 6 (ticks 0, 18, 36)
+  Capture cap;
+  Router r(cap);
+  EuclidGen e;
+  e.set(EuclidGen::STEPS, 8);
+  e.set(EuclidGen::BEATS, 3);
+  e.set(NoteGenerator::CHANNEL, 10);
+  r.setRoute(0, genRoute());
+  r.addEffect(0, &e);
+  r.start();
+  runTicks(r, cap, 48);
+  std::vector<Sent> ons = cap.noteOns();
+  CHECK(ons.size() == 3);
+  if (ons.size() == 3) {
+    CHECK(ons[0].tick == 1 && ons[1].tick == 19 && ons[2].tick == 37);
+    CHECK(ons[0].m.channel() == 9 && ons[0].m.data1 == 36);
+  }
+  CHECK(cap.count(false) == 3); // gate 50 %: each released before the next
+  // Thru off: input is not passed on
+  r.input(TRS, Msg::noteOn(0, 70, 100));
+  CHECK(cap.noteOns().size() == 3);
+  r.stop();
+  CHECK(r.soundingNotes(0) == 0);
+}
+
+static void testTuringGen() {
+  // Locked loop (Chance 0): the melody repeats every Length steps, on scale
+  Capture cap;
+  Router r(cap);
+  TuringGen t;
+  t.set(TuringGen::CHANCE, 0);
+  t.set(TuringGen::LENGTH, 8);
+  t.set(TuringGen::SCALE, 1); // Ionian
+  r.setRoute(0, genRoute());
+  r.addEffect(0, &t);
+  r.start();
+  runTicks(r, cap, 6 * 32);
+  std::vector<Sent> ons = cap.noteOns();
+  CHECK(ons.size() == 32);
+  bool loops = true, onScale = true;
+  for (size_t i = 8; i < ons.size(); i++) {
+    loops &= ons[i].m.data1 == ons[i - 8].m.data1;
+  }
+  for (const Sent &o : ons) {
+    static const bool major[12] = {1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1};
+    onScale &= major[o.m.data1 % 12];
+    CHECK(o.m.data1 >= 46 && o.m.data1 <= 73);
+  }
+  CHECK(loops && onScale);
+}
+
+static void testAsrGen() {
+  // Input melody comes back on channels 1-4, Index steps apart
+  Capture cap;
+  Router r(cap);
+  AsrGen a;
+  a.set(AsrGen::INDEX, 1);
+  r.setRoute(0, genRoute());
+  r.addEffect(0, &a);
+  r.start();
+  uint8_t melody[] = {60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79};
+  for (uint8_t n : melody) {
+    r.input(TRS, Msg::noteOn(0, n, 100));
+    runTicks(r, cap, 6);
+  }
+  // At the last step (input 79): taps 1, 3, 5 and 7 steps back
+  int last[4] = {-1, -1, -1, -1};
+  for (const Sent &s : cap.noteOns()) last[s.m.channel()] = s.m.data1;
+  CHECK(last[0] == 77 && last[1] == 74 && last[2] == 71 && last[3] == 67);
+}
+
+static void testTriadGen() {
+  // T1 '-', T2 P: C major, then C minor
+  Capture cap;
+  Router r(cap);
+  TriadGen t;
+  t.set(TriadGen::ROOT, 60);
+  t.set(TriadGen::T3, 0);
+  t.set(TriadGen::T4, 0);
+  r.setRoute(0, genRoute());
+  r.addEffect(0, &t);
+  r.start();
+  runTicks(r, cap, 12);
+  std::vector<Sent> ons = cap.noteOns();
+  CHECK(ons.size() == 6);
+  if (ons.size() == 6) {
+    CHECK(ons[0].m.data1 == 60 && ons[1].m.data1 == 64 && ons[2].m.data1 == 67);
+    CHECK(ons[3].m.data1 == 60 && ons[4].m.data1 == 63 && ons[5].m.data1 == 67);
+  }
+  // Follow: an incoming note moves the root
+  t.set(TriadGen::FOLLOW, 1);
+  r.input(TRS, Msg::noteOn(0, 62, 100));
+  cap.sent.clear();
+  runTicks(r, cap, 6);
+  ons = cap.noteOns();
+  CHECK(!ons.empty() && ons[0].m.data1 % 12 == 2);
+}
+
+static void testByteBeatGen() {
+  Capture cap;
+  Router r(cap);
+  ByteBeatGen b;
+  r.setRoute(0, genRoute());
+  r.addEffect(0, &b);
+  r.start();
+  runTicks(r, cap, 6 * 32);
+  std::vector<Sent> ons = cap.noteOns();
+  CHECK(ons.size() == 32);
+  // Loop 16: the second half repeats the first
+  bool loops = ons.size() == 32;
+  for (size_t i = 16; i < ons.size(); i++) {
+    loops &= ons[i].m.data1 == ons[i - 16].m.data1;
+  }
+  CHECK(loops);
+}
+
 int main() {
   Random::Seed(1);
   testConstraint();
@@ -417,6 +537,11 @@ int main() {
   testEnvMod();
   testChaosAndBalls();
   testFadeMod();
+  testEuclidGen();
+  testTuringGen();
+  testAsrGen();
+  testTriadGen();
+  testByteBeatGen();
   if (failures) {
     printf("%d check(s) failed\n", failures);
     return 1;

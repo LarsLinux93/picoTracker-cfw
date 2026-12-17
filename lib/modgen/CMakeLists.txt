@@ -7,5 +7,6 @@ target_sources(pt_modgen INTERFACE
   ${CMAKE_CURRENT_LIST_DIR}/poly_lfo.cpp
   ${CMAKE_CURRENT_LIST_DIR}/envelope.cpp
   ${CMAKE_CURRENT_LIST_DIR}/lorenz.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/bytebeat.cpp
 )
 target_include_directories(pt_modgen INTERFACE ${CMAKE_CURRENT_LIST_DIR}/include)
