@@ -11,6 +11,7 @@
 //   effect   UP/DOWN setting, LEFT/RIGHT change. ALT back.
 #include "midi_hub.h"
 #include "midifx/effects.h"
+#include "midifx/generators.h"
 #include "midifx/modulators.h"
 #include "pages.h"
 #include "pt/ui.h"
@@ -27,16 +28,19 @@ const int kSlots = midifx::kMaxChain;
 enum FxType {
   FX_NONE, FX_ARP, FX_DELAY, FX_SCALE, FX_CHORD,
   FX_LFO, FX_ENV, FX_CHAOS, FX_BALLS, FX_FADE, // CC modulators
+  FX_TURING, FX_EUCLID, FX_ASR, FX_TRIADS, FX_BYTEBEAT, // note generators
   FX_TYPES
 };
 const char *const kFxNames[FX_TYPES] = {
     "-",   "Arpeggio", "Delay", "Scale", "Chord",
-    "LFO", "Envelope", "Chaos", "Balls", "Fade"};
+    "LFO", "Envelope", "Chaos", "Balls", "Fade",
+    "Turing", "Euclid", "ASR", "Triads", "Bytebeat"};
 const char *const kFxShort[FX_TYPES] = {"",    "Arp", "Dly", "Scl", "Chd",
-                                        "LFO", "Env", "Cha", "Bal", "Fad"};
+                                        "LFO", "Env", "Cha", "Bal", "Fad",
+                                        "Tur", "Euc", "ASR", "Tri", "BB"};
 
 // Every slot owns one instance of each effect, so switching types keeps the
-// settings and needs no heap. About 1.9 KB per slot.
+// settings and needs no heap. About 2.8 KB per slot.
 struct Slot {
   uint8_t type = FX_NONE;
   midifx::Arpeggiator arp;
@@ -48,6 +52,11 @@ struct Slot {
   midifx::ChaosMod chaos;
   midifx::BallsMod balls;
   midifx::FadeMod fade;
+  midifx::TuringGen turing;
+  midifx::EuclidGen euclid;
+  midifx::AsrGen asr;
+  midifx::TriadGen triads;
+  midifx::ByteBeatGen bytebeat;
 
   midifx::Modulator *modulator() {
     switch (type) {
@@ -75,6 +84,16 @@ struct Slot {
       return &scale;
     case FX_CHORD:
       return &chord;
+    case FX_TURING:
+      return &turing;
+    case FX_EUCLID:
+      return &euclid;
+    case FX_ASR:
+      return &asr;
+    case FX_TRIADS:
+      return &triads;
+    case FX_BYTEBEAT:
+      return &bytebeat;
     }
     return modulator();
   }
@@ -189,6 +208,9 @@ private:
                                 ? hub::CLOCK_INTERNAL
                                 : hub::CLOCK_SEQTRAK);
       }
+      if (k.hit(KEY_EDIT)) {
+        hub::setClockOut(!hub::clockOut());
+      }
       return;
     }
     int r = sel_ - 1;
@@ -209,8 +231,9 @@ private:
     bool internal = hub::clockSource() == hub::CLOCK_INTERNAL;
     char clock[32];
     if (internal) {
-      snprintf(clock, sizeof(clock), "Clock: own %3u bpm %s", hub::bpm(),
-               hub::running() ? "PLAY" : "stop");
+      snprintf(clock, sizeof(clock), "Clock: own %3u bpm %s%s", hub::bpm(),
+               hub::running() ? "PLAY" : "stop",
+               hub::clockOut() ? " >SEQ" : "");
     } else {
       snprintf(clock, sizeof(clock), "Clock: SEQTRAK      %s",
                hub::running() ? "PLAY" : "stop");
@@ -251,7 +274,8 @@ private:
     ui::row(y++, ui::DIM, ui::BG, " %s", "");
     if (sel_ == 0) {
       ui::row(y, ui::DIM, ui::BG, " %s",
-              internal ? "LEFT/RIGHT tempo, PLAY run" : "ENTER: own clock");
+              internal ? "LEFT/RIGHT tempo  EDIT >SEQ on/off"
+                       : "ENTER: own clock");
     } else {
       ui::row(y, ui::DIM, ui::BG, " %d notes sounding",
               hub::router().soundingNotes(sel_ - 1));

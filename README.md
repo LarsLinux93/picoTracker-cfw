@@ -25,10 +25,12 @@ lib/sd/       pt_sd     SD slot: detection, mounting, card info
 lib/SdFat/              SdFat 2.3.1 as vendored by upstream (FAT + exFAT)
 lib/seqtrak/  pt_seqtrak  Yamaha SEQTRAK SysEx: build, parse, checksum, names
                         (portable C++, GPL-3; unit tests in lib/seqtrak/test)
-lib/modgen/   pt_modgen   LFO, envelope, chaos, bouncing ball, fade, ported
+lib/modgen/   pt_modgen   LFO, envelope, chaos, balls, fade, note generators,
                         from Ornament & Crime (unit tests in lib/modgen/test)
 lib/midifx/   pt_midifx   MIDI effects ported from midipal, CC modulators,
                         router (GPL-3; unit tests in lib/midifx/test)
+lib/song/     pt_song     song mode engine and song files (GPL-3; unit
+                        tests in lib/song/test)
 examples/hwtest/        hardware test app (menu of test pages)
 apps/seqtrak/           SEQTRAK companion app (see its README)
 templates/blank/        starting point for a new app project
@@ -171,8 +173,8 @@ ninja -C build
 
 This produces `build/examples/hwtest/hwtest.uf2` and
 `build/apps/seqtrak/seqtrak.uf2`. Run the unit tests on a PC with
-`lib/seqtrak/test/run.sh`, `lib/modgen/test/run.sh` and
-`lib/midifx/test/run.sh`.
+`lib/seqtrak/test/run.sh`, `lib/modgen/test/run.sh`,
+`lib/midifx/test/run.sh` and `lib/song/test/run.sh`.
 
 Licences differ by folder: see [LICENSING.md](LICENSING.md). The SEQTRAK
 firmware is GPL-3.0-or-later because it uses the midipal effects. In VS Code, Compile Project
