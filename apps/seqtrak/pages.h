@@ -1,0 +1,6 @@
+// Pages of the SEQTRAK app.
+#pragma once
+#include "pt/page.h"
+
+extern pt::Page &monitorPage;
+extern pt::Page &keysPage;
