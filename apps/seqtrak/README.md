@@ -231,58 +231,75 @@ With a keyboard on TRS MIDI in and a synth on TRS MIDI out:
 
 ## Song page
 
-Song mode (feature 4): rows of scenes with bars, repeats and up to 4
-automation lanes. The engine and file format are described in
-[lib/song](../../lib/song/README.md).
+Song mode, tracker style: time runs top to bottom. Scenes are made on the
+SEQTRAK; the picoTracker captures them and chains them. The engine and
+file format are described in [lib/song](../../lib/song/README.md).
 
 ```
- PLAY row 2/5 bar 3/4 rep 1/2       position
- Settings, lanes, file 1            ENTER: settings and Save/Load
-  1 scene 1   4 bar x2  /=--        row: scene, bars, repeats, lanes
-> 2 scene 2   8 bar x1  ~---        > playing, * cued
+ PLAY row 2/5  x1/2                 position
+ Settings, file 01                  ENTER: settings and Save/Load
+ ## 1 2 3 4 5 6 7 8 9 A B LEN RP
+ 01 1 1 . . . . . 1 . . . 1    4    pattern per track, . = muted
+>02 1 1 2 2 . . . 1 1 . . 2    2    > playing, * cued
+LIV 1 1 2 2 3 . . 1 1 . . 2         what the SEQTRAK plays now
 ```
 
-Lane glyphs: `-` untouched, `=` set, `/` fade up, `\` fade down, `~` carry
-on from the current value.
+LEN is the scene length in bars (`1:8` = 1 bar and 8 steps), detected from
+the longest selected pattern of the playing tracks when the scene is
+captured. RP is the number of repeats.
 
-| Keys | Song level |
+| Keys | Song screen |
 |---|---|
-| UP / DOWN | pick the settings line or a row |
-| LEFT / RIGHT | the row's scene |
-| ENTER | edit the row (or the settings) |
-| ALT+ENTER | cue the row: jump there at the next bar line, or start there |
-| EDIT / ALT+EDIT | insert a copy of the row / delete it |
+| UP / DOWN | pick a row, the LIVE line, or the settings line at the top |
+| ENTER on LIVE | capture the SEQTRAK's scene as a new last row |
+| ENTER on a row | the row screen |
+| EDIT+ENTER on a row | capture the LIVE scene and insert it above the row |
+| LEFT / RIGHT | the row's repeats |
+| EDIT+UP / DOWN | move the row up or down |
+| EDIT+RIGHT / EDIT+LEFT | copy the row below it / delete the row |
+| ALT+ENTER | cue the row: jump when the current pass ends, or start there |
 | PLAY | start or stop the own clock |
 
-- **Row**: Scene (ENTER opens it), Bars, Repeats, and for each lane from,
-  to and shape. `-` keeps. Hold EDIT with LEFT/RIGHT for steps of 10.
-- **Scene**: pattern and mute for each track (EDIT+LEFT/RIGHT switches
-  column) and the solo track. ENTER sends the scene to the SEQTRAK now.
-- **Settings**: beats per bar, lead ticks, loop or stop at the end, own
-  clock to the SEQTRAK, the 4 lanes' targets (off, CC + channel, or a
-  track's volume), and the file: ENTER on Save or Load
-  (`/seqtrak/songs/song01.txt` to `song16.txt` on the SD card).
+**Row screen**: the scene (ENTER sends it to the SEQTRAK now,
+EDIT+ENTER replaces it with the LIVE scene), repeats, length (LEFT/RIGHT
+one step, with EDIT one bar), and the fades. Only the tracks that come in
+(muted in the row before) or go out (muted in the row after) are listed,
+each with a fade length in bars or `cut` (the default: full volume at
+once, as the SEQTRAK does). ALT goes back.
+
+**Settings**: lead ticks, loop or stop at the end, own clock to the
+SEQTRAK, and the file: ENTER on Save or Load (`/seqtrak/songs/song01.txt`
+to `song16.txt` on the SD card).
+
+Capturing reads 9 values of each track from the SEQTRAK (pattern, mute,
+volume and the step count of its 6 patterns), which takes about half a
+second. SysEx transmit must be on (Monitor page, ALT+DOWN). While the page
+is open, LIVE is read again every second.
 
 The song runs on the same transport as the MIDI FX page: the SEQTRAK's
 clock, or the picoTracker's own clock (MIDI FX page, clock row). With the
-own clock, the picoTracker now also sends clock, start and stop to the
-SEQTRAK (EDIT on the clock row, or the Song settings, turns that off). For
-the SEQTRAK to follow it, its MIDI sync must accept external clock (User
-Guide, sync settings).
+own clock, the picoTracker also sends clock, start and stop to the SEQTRAK
+(EDIT on the clock row, or the Song settings, turns that off).
 
-### Hardware checks (firmware 0.6)
+### Hardware checks (firmware 0.8)
 
-13. Own clock, clock to SEQ on: press PLAY on the Song page. Does the
+These replace checks 13-17 of firmware 0.6 (S for song).
+
+S1. Own clock, clock to SEQ on: capture a scene, press PLAY. Does the
     SEQTRAK start and follow the tempo?
-14. A song of two rows with different scenes, 1 bar each. Does the
-    SEQTRAK switch patterns exactly on the bar line? Does the new pattern
-    start from its first step, or carry on from the old position? If it
-    switches a step late or early, try Lead 0, 2 or 3 in the settings.
-15. A scene with a track muted, and a scene with a solo track. Do mute and
-    solo follow?
-16. Lane 1 = track volume of SYNTH 1, row 1 from 0 to 127 over 4 bars. Is
-    the fade smooth?
-17. Save to file 1, power off, Load file 1. Is the song back?
+S2. Does LIVE follow when you change a pattern or mute a track on the
+    SEQTRAK (within a second)?
+S3. Set one track's pattern to 32 steps and capture. Does LEN show 2? With
+    that track muted, does it show the length of the others? (This also
+    tells us whether Pattern n Step is per pattern as the Data List says,
+    or affected by Pattern Select Mode.)
+S4. Two rows of 1 bar with different patterns. Does the SEQTRAK switch
+    exactly when the row starts? If it is a step late or early, try Lead
+    0, 2 or 3 in the settings.
+S5. Row 1 with SYNTH 1 muted, row 2 with it playing: does row 2 list
+    SYNTH 1 under Fade in? Set 2 bars: does it fade in smoothly, and come
+    back at its captured volume?
+S6. Save to file 1, power off, Load file 1. Is the song back?
 
 ## Sound page (patch editor, step 1)
 
