@@ -12,6 +12,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Song mode for the SEQTRAK: a list of rows, each playing a scene (a set of
 #include "song/song.h"
 #include "seqtrak/sysex.h"
 #include <stdio.h>
@@ -20,66 +22,99 @@
 
 namespace song {
 
-const char *const kLaneKindNames[LANE_KINDS] = {"off", "cc", "vol"};
+static const uint32_t kTicksPerBar = (uint32_t)kStepsPerBar * kTicksPerStep;
 
-void Scene::clear() {
+// --- Snapshot ------------------------------------------------------------------
+
+uint8_t Snapshot::sceneSteps() const {
+  uint8_t longest = 0;
+  bool allMuted = (muted & ((1u << kTracks) - 1)) == ((1u << kTracks) - 1);
   for (uint8_t t = 0; t < kTracks; t++) {
-    pattern[t] = KEEP;
-    mute[t] = KEEP;
+    if (!allMuted && ((muted >> t) & 1)) continue;
+    uint8_t s = patternSteps[t][pattern[t] % kPatterns];
+    if (s > longest) longest = s;
   }
-  solo = KEEP;
+  if (longest < 1) longest = 1;
+  return longest > kMaxSteps ? kMaxSteps : longest;
 }
 
+Row Snapshot::toRow() const {
+  Row r;
+  memcpy(r.pattern, pattern, sizeof(r.pattern));
+  r.muted = muted;
+  memcpy(r.volume, volume, sizeof(r.volume));
+  r.steps = sceneSteps();
+  return r;
+}
+
+// --- Song ----------------------------------------------------------------------
+
 void Song::init() {
-  beatsPerBar = 4;
   lead = 1;
   loop = true;
-  length = 1;
-  for (Lane &l : lanes) l = Lane();
-  for (uint8_t s = 0; s < kScenes; s++) {
-    scenes[s].clear();
-    // Scene n selects pattern n on every track (n = 1..6), a useful start
-    if (s < 6) {
-      for (uint8_t t = 0; t < kTracks; t++) scenes[s].pattern[t] = (int8_t)s;
-    }
-  }
+  length = 0;
   for (Row &r : rows) r = Row();
 }
 
-bool Song::insertRow(uint8_t at) {
-  if (length >= kRows || at >= length) return false;
-  for (uint8_t i = length; i > at + 1; i--) rows[i] = rows[i - 1];
-  rows[at + 1] = rows[at];
+bool Song::insert(uint8_t at, const Row &row) {
+  if (length >= kRows || at > length) return false;
+  for (uint8_t i = length; i > at; i--) rows[i] = rows[i - 1];
+  rows[at] = row;
   length++;
   return true;
 }
 
-bool Song::deleteRow(uint8_t at) {
-  if (length <= 1 || at >= length) return false;
+bool Song::remove(uint8_t at) {
+  if (at >= length) return false;
   for (uint8_t i = at; i + 1 < length; i++) rows[i] = rows[i + 1];
   length--;
   rows[length] = Row();
   return true;
 }
 
+bool Song::move(uint8_t at, int d) {
+  int to = (int)at + d;
+  if (at >= length || to < 0 || to >= length) return false;
+  Row tmp = rows[at];
+  rows[at] = rows[to];
+  rows[to] = tmp;
+  return true;
+}
+
+int Song::prev(uint8_t r) const {
+  if (r >= length) return -1;
+  if (r > 0) return r - 1;
+  return loop ? length - 1 : -1;
+}
+
+int Song::next(uint8_t r) const {
+  if (r >= length) return -1;
+  if (r + 1 < length) return r + 1;
+  return loop ? 0 : -1;
+}
+
+uint16_t Song::fadeInTracks(uint8_t r) const {
+  int p = prev(r);
+  if (p < 0) return 0;
+  return (uint16_t)(rows[p].muted & ~rows[r].muted & ((1u << kTracks) - 1));
+}
+
+uint16_t Song::fadeOutTracks(uint8_t r) const {
+  int n = next(r);
+  if (n < 0) return 0;
+  return (uint16_t)(~rows[r].muted & rows[n].muted & ((1u << kTracks) - 1));
+}
+
 // --- Text format ---------------------------------------------------------------
+//
+//   seqtrak-song 2
+//   lead 1 loop 1
+//   row 11111111111 00000001111 steps 16 rep 4 vol 100,100,... in 0,... out 0,...
+//
+// The two strings after "row" are the pattern (1..6) and mute (0/1) of the
+// 11 tracks; vol, in and out are 11 numbers each.
 
 namespace {
-void put(char *&p, char *end, const char *fmt, int v) {
-  if (p < end) p += snprintf(p, (size_t)(end - p), fmt, v);
-  if (p > end) p = end;
-}
-void putStr(char *&p, char *end, const char *str) {
-  if (p < end) p += snprintf(p, (size_t)(end - p), "%s", str);
-  if (p > end) p = end;
-}
-void putKeep(char *&p, char *end, int v) {
-  if (v < 0) {
-    putStr(p, end, " -");
-  } else {
-    put(p, end, " %d", v);
-  }
-}
 // Next token; nullptr at the end. Tokens are separated by spaces.
 const char *token(const char *&s, char *buf, size_t size) {
   while (*s == ' ' || *s == '\t') s++;
@@ -92,59 +127,63 @@ const char *token(const char *&s, char *buf, size_t size) {
   buf[n] = 0;
   return buf;
 }
-bool number(const char *&s, int &v, int lo, int hi, bool keepOk) {
+bool number(const char *&s, int &v, int lo, int hi) {
   char b[16];
   if (!token(s, b, sizeof(b))) return false;
-  if (keepOk && !strcmp(b, "-")) {
-    v = KEEP;
-    return true;
-  }
   char *e;
   long x = strtol(b, &e, 10);
   if (*e || x < lo || x > hi) return false;
   v = (int)x;
   return true;
 }
+// "a,b,c,..." with kTracks numbers in lo..hi
+bool list(const char *&s, uint8_t *out, int lo, int hi) {
+  char b[64];
+  if (!token(s, b, sizeof(b))) return false;
+  const char *p = b;
+  for (uint8_t t = 0; t < kTracks; t++) {
+    char *e;
+    long x = strtol(p, &e, 10);
+    if (e == p || x < lo || x > hi) return false;
+    out[t] = (uint8_t)x;
+    if (t + 1 < kTracks) {
+      if (*e != ',') return false;
+      p = e + 1;
+    } else if (*e) {
+      return false;
+    }
+  }
+  return true;
+}
+void putList(char *&p, char *end, const char *key, const uint8_t *v) {
+  if (p < end) p += snprintf(p, (size_t)(end - p), " %s ", key);
+  for (uint8_t t = 0; t < kTracks && p < end; t++) {
+    p += snprintf(p, (size_t)(end - p), t ? ",%d" : "%d", v[t]);
+  }
+  if (p > end) p = end;
+}
 } // namespace
 
 void Song::write(LineWriter w, void *ctx) const {
-  char line[160];
+  char line[200];
   char *end = line + sizeof(line);
-  w(ctx, "seqtrak-song 1");
-  snprintf(line, sizeof(line), "bar %d lead %d loop %d", beatsPerBar, lead,
-           loop ? 1 : 0);
+  w(ctx, "seqtrak-song 2");
+  snprintf(line, sizeof(line), "lead %d loop %d", lead, loop ? 1 : 0);
   w(ctx, line);
-  for (uint8_t i = 0; i < kLanes; i++) {
-    snprintf(line, sizeof(line), "lane %d %s %d %d", i + 1,
-             kLaneKindNames[lanes[i].kind], lanes[i].channel + 1, lanes[i].cc);
-    w(ctx, line);
-  }
-  for (uint8_t s = 0; s < kScenes; s++) {
-    const Scene &sc = scenes[s];
-    char *p = line;
-    put(p, end, "scene %d pat", s + 1);
-    for (uint8_t t = 0; t < kTracks; t++) {
-      putKeep(p, end, sc.pattern[t] < 0 ? -1 : sc.pattern[t] + 1);
-    }
-    putStr(p, end, " mute");
-    for (uint8_t t = 0; t < kTracks; t++) putKeep(p, end, sc.mute[t]);
-    putStr(p, end, " solo");
-    putKeep(p, end, sc.solo);
-    w(ctx, line);
-  }
   for (uint8_t r = 0; r < length; r++) {
     const Row &row = rows[r];
-    char *p = line;
-    put(p, end, "row %d", r + 1);
-    put(p, end, " scene %d", row.scene + 1);
-    put(p, end, " bars %d", row.bars);
-    put(p, end, " rep %d", row.repeats);
-    for (uint8_t i = 0; i < kLanes; i++) {
-      put(p, end, " l%d", i + 1);
-      putKeep(p, end, row.lanes[i].from);
-      putKeep(p, end, row.lanes[i].to);
-      put(p, end, " %d", row.lanes[i].shape);
+    char pat[kTracks + 1], mute[kTracks + 1];
+    for (uint8_t t = 0; t < kTracks; t++) {
+      pat[t] = (char)('1' + row.pattern[t]);
+      mute[t] = row.isMuted(t) ? '1' : '0';
     }
+    pat[kTracks] = mute[kTracks] = 0;
+    char *p = line;
+    p += snprintf(p, (size_t)(end - p), "row %s %s steps %d rep %d", pat, mute,
+                  row.steps, row.repeats);
+    putList(p, end, "vol", row.volume);
+    putList(p, end, "in", row.fadeIn);
+    putList(p, end, "out", row.fadeOut);
     w(ctx, line);
   }
 }
@@ -154,94 +193,45 @@ bool Song::parseLine(const char *s) {
   if (!token(s, key, sizeof(key))) return true; // blank or comment
   int v;
   if (!strcmp(key, "seqtrak-song")) {
-    return number(s, v, 1, 1, false);
+    return number(s, v, 2, 2);
   }
-  if (!strcmp(key, "bar")) {
-    char k[16];
-    while (token(s, k, sizeof(k))) {
-      if (!strcmp(k, "lead") && number(s, v, 0, 23, false)) {
-        lead = (uint8_t)v;
-      } else if (!strcmp(k, "loop") && number(s, v, 0, 1, false)) {
-        loop = v != 0;
-      } else {
-        char *e;
-        long x = strtol(k, &e, 10);
-        if (*e || x < 1 || x > 8) return false;
-        beatsPerBar = (uint8_t)x;
-      }
-    }
-    return true;
-  }
-  if (!strcmp(key, "lane")) {
-    int i, ch, cc;
-    char kind[8];
-    if (!number(s, i, 1, kLanes, false) || !token(s, kind, sizeof(kind)) ||
-        !number(s, ch, 1, 16, false) || !number(s, cc, 0, 127, false)) {
-      return false;
-    }
-    Lane &l = lanes[i - 1];
-    l.kind = LANE_OFF;
-    for (uint8_t k = 0; k < LANE_KINDS; k++) {
-      if (!strcmp(kind, kLaneKindNames[k])) l.kind = k;
-    }
-    l.channel = (uint8_t)(ch - 1);
-    l.cc = (uint8_t)cc;
-    return true;
-  }
-  if (!strcmp(key, "scene")) {
-    int n;
+  if (!strcmp(key, "lead")) {
+    if (!number(s, v, 0, 23)) return false;
+    lead = (uint8_t)v;
     char k[8];
-    if (!number(s, n, 1, kScenes, false)) return false;
-    Scene &sc = scenes[n - 1];
-    sc.clear();
     while (token(s, k, sizeof(k))) {
-      if (!strcmp(k, "pat")) {
-        for (uint8_t t = 0; t < kTracks; t++) {
-          if (!number(s, v, 1, 6, true)) return false;
-          sc.pattern[t] = (int8_t)(v < 0 ? KEEP : v - 1);
-        }
-      } else if (!strcmp(k, "mute")) {
-        for (uint8_t t = 0; t < kTracks; t++) {
-          if (!number(s, v, 0, 1, true)) return false;
-          sc.mute[t] = (int8_t)v;
-        }
-      } else if (!strcmp(k, "solo")) {
-        if (!number(s, v, 0, kTracks, true)) return false;
-        sc.solo = (int8_t)v;
-      } else {
-        return false;
-      }
+      if (strcmp(k, "loop") || !number(s, v, 0, 1)) return false;
+      loop = v != 0;
     }
     return true;
   }
   if (!strcmp(key, "row")) {
-    int n;
-    char k[8];
-    if (!number(s, n, 1, kRows, false)) return false;
-    Row &row = rows[n - 1];
-    row = Row();
+    if (length >= kRows) return false;
+    Row row;
+    char pat[16], mute[16], k[8];
+    if (!token(s, pat, sizeof(pat)) || !token(s, mute, sizeof(mute)) ||
+        strlen(pat) != kTracks || strlen(mute) != kTracks) {
+      return false;
+    }
+    for (uint8_t t = 0; t < kTracks; t++) {
+      if (pat[t] < '1' || pat[t] > '0' + kPatterns) return false;
+      if (mute[t] != '0' && mute[t] != '1') return false;
+      row.pattern[t] = (uint8_t)(pat[t] - '1');
+      if (mute[t] == '1') row.muted |= (uint16_t)(1u << t);
+    }
     while (token(s, k, sizeof(k))) {
-      if (!strcmp(k, "scene") && number(s, v, 1, kScenes, false)) {
-        row.scene = (uint8_t)(v - 1);
-      } else if (!strcmp(k, "bars") && number(s, v, 1, 64, false)) {
-        row.bars = (uint8_t)v;
-      } else if (!strcmp(k, "rep") && number(s, v, 1, 16, false)) {
+      if (!strcmp(k, "steps") && number(s, v, 1, kMaxSteps)) {
+        row.steps = (uint8_t)v;
+      } else if (!strcmp(k, "rep") && number(s, v, 1, kMaxRepeats)) {
         row.repeats = (uint8_t)v;
-      } else if (k[0] == 'l' && k[1] >= '1' && k[1] < '1' + kLanes && !k[2]) {
-        LaneStep &ls = row.lanes[k[1] - '1'];
-        int from, to, shape;
-        if (!number(s, from, 0, 127, true) || !number(s, to, 0, 127, true) ||
-            !number(s, shape, 0, modgen::ENV_SHAPE_LAST - 1, false)) {
-          return false;
-        }
-        ls.from = (int8_t)from;
-        ls.to = (int8_t)to;
-        ls.shape = (uint8_t)shape;
+      } else if (!strcmp(k, "vol") && list(s, row.volume, 0, 127)) {
+      } else if (!strcmp(k, "in") && list(s, row.fadeIn, 0, kMaxFadeBars)) {
+      } else if (!strcmp(k, "out") && list(s, row.fadeOut, 0, kMaxFadeBars)) {
       } else {
         return false;
       }
     }
-    if (n > length) length = (uint8_t)n;
+    rows[length++] = row;
     return true;
   }
   return false;
@@ -251,16 +241,21 @@ bool Song::parseLine(const char *s) {
 
 void Engine::start() {
   for (uint8_t t = 0; t < kTracks; t++) {
-    sentPattern_[t] = KEEP;
-    sentMute_[t] = KEEP;
+    sentPattern_[t] = -1;
+    sentMute_[t] = -1;
+    volume_[t] = -1;
   }
-  sentSolo_ = KEEP;
-  for (int &v : lastSent_) v = -1;
-  playing_ = true;
+  fadingIn_ = fadingOut_ = 0;
   finished_ = false;
+  earlyRow_ = -1;
+  if (song_.length == 0) {
+    playing_ = false;
+    return;
+  }
+  playing_ = true;
   uint8_t first = cued_ >= 0 && cued_ < song_.length ? (uint8_t)cued_ : 0;
   cued_ = -1;
-  enterRow(first, true);
+  enter(first);
   tick_ = -1;
 }
 
@@ -270,121 +265,147 @@ void Engine::cue(uint8_t row) {
   if (row < song_.length) cued_ = row;
 }
 
-int Engine::nextRow() const {
-  if (row_ + 1 < song_.length) return row_ + 1;
-  return song_.loop ? 0 : -1;
+uint8_t Engine::repeat() const {
+  uint32_t pass = (uint32_t)song_.rows[row_].steps * kTicksPerStep;
+  return (uint8_t)(tickInRow() / pass);
 }
 
-void Engine::sendScene(uint8_t scene) {
-  if (scene >= kScenes) return;
-  const Scene &sc = song_.scenes[scene];
+int Engine::upcoming() const {
+  return cued_ >= 0 ? cued_ : song_.next(row_);
+}
+
+void Engine::sendVolume(uint8_t t, int v) {
+  if (v == volume_[t]) return;
+  out_.message({(uint8_t)(0xB0 | t), 7, (uint8_t)v});
+  volume_[t] = v;
+}
+
+// Pattern Select and mute (CC 23) of the tracks that change. With
+// zeroFadeIns, the tracks that will fade in get volume 0 first, while they
+// are still muted.
+void Engine::sendScene(uint8_t r, bool zeroFadeIns) {
+  const Row &row = song_.rows[r];
+  if (zeroFadeIns) {
+    uint16_t in = song_.fadeInTracks(r);
+    for (uint8_t t = 0; t < kTracks; t++) {
+      if (((in >> t) & 1) && row.fadeIn[t]) sendVolume(t, 0);
+    }
+  }
   uint8_t msg[seqtrak::MAX_MESSAGE];
   for (uint8_t t = 0; t < kTracks; t++) {
-    int8_t p = sc.pattern[t];
-    if (p >= 0 && p != sentPattern_[t]) {
+    int8_t p = (int8_t)row.pattern[t];
+    if (p != sentPattern_[t]) {
       uint8_t d = (uint8_t)p;
       size_t n = seqtrak::parameterChange(
           msg, seqtrak::trackGeneral(t, seqtrak::TRACK_PATTERN_SELECT), &d, 1);
       out_.sysex(msg, n);
       sentPattern_[t] = p;
     }
-    int8_t m = sc.mute[t];
-    if (m >= 0 && m != sentMute_[t]) {
+    int8_t m = row.isMuted(t) ? 1 : 0;
+    if (m != sentMute_[t]) {
       out_.message({(uint8_t)(0xB0 | t), 23, (uint8_t)(m ? 127 : 0)});
       sentMute_[t] = m;
     }
   }
-  if (sc.solo >= 0 && sc.solo != sentSolo_) {
-    uint8_t d = (uint8_t)sc.solo;
-    size_t n = seqtrak::parameterChange(
-        msg, seqtrak::projectGeneral(seqtrak::PROJECT_SOLO_TRACK), &d, 1);
-    out_.sysex(msg, n);
-    sentSolo_ = sc.solo;
-  }
 }
 
-void Engine::sendSceneOf(uint8_t row) { sendScene(song_.rows[row].scene); }
+void Engine::sendRow(uint8_t r) {
+  if (r >= song_.length) return;
+  sendScene(r, false);
+  restoreVolumes(r);
+}
 
-void Engine::enterRow(uint8_t r, bool scene) {
-  row_ = r;
-  repeat_ = 0;
-  bar_ = 0;
-  if (scene) sendSceneOf(r);
-  earlyRow_ = -1;
+// Tracks whose volume we changed and that don't fade in now get the row's
+// volume back
+void Engine::restoreVolumes(uint8_t r) {
   const Row &row = song_.rows[r];
-  uint32_t length = (uint32_t)row.bars * row.repeats * ticksPerBar();
-  for (uint8_t i = 0; i < kLanes; i++) {
-    const LaneStep &ls = row.lanes[i];
-    laneActive_[i] = song_.lanes[i].kind != LANE_OFF &&
-                     (ls.from != KEEP || ls.to != KEEP);
-    if (!laneActive_[i]) continue;
-    uint16_t current = fades_[i].value();
-    uint16_t from = ls.from == KEEP ? current : (uint16_t)(ls.from * 516);
-    if (ls.from == KEEP && lastSent_[i] < 0) {
-      from = (uint16_t)((ls.to == KEEP ? 0 : ls.to) * 516); // nothing yet
-    }
-    uint16_t to = ls.to == KEEP ? from : (uint16_t)(ls.to * 516);
-    // The value reaches `to` on the row's last tick.
-    fades_[i].start(from, to, length > 1 ? length - 1 : 0,
-                    (modgen::EnvelopeShape)ls.shape);
-    fadeFresh_[i] = true;
+  for (uint8_t t = 0; t < kTracks; t++) {
+    if ((fadingIn_ >> t) & 1) continue;
+    if (volume_[t] >= 0) sendVolume(t, row.volume[t]);
   }
 }
 
-void Engine::runLanes() {
-  for (uint8_t i = 0; i < kLanes; i++) {
-    if (!laneActive_[i]) continue;
-    if (fadeFresh_[i]) {
-      fadeFresh_[i] = false; // the row's first tick sends the start value
-    } else {
-      fades_[i].Process();
+void Engine::enter(uint8_t r) {
+  const Row &row = song_.rows[r];
+  row_ = r;
+  uint16_t in = song_.fadeInTracks(r), out = song_.fadeOutTracks(r);
+  fadingIn_ = fadingOut_ = 0;
+  for (uint8_t t = 0; t < kTracks; t++) {
+    if (((in >> t) & 1) && row.fadeIn[t]) fadingIn_ |= (uint16_t)(1u << t);
+    if (((out >> t) & 1) && row.fadeOut[t]) fadingOut_ |= (uint16_t)(1u << t);
+  }
+  if (earlyRow_ != r) sendScene(r, true);
+  earlyRow_ = -1;
+  restoreVolumes(r);
+}
+
+void Engine::runFades() {
+  if (!(fadingIn_ | fadingOut_)) return;
+  const Row &row = song_.rows[row_];
+  uint32_t total = row.ticks();
+  uint32_t tick = tickInRow();
+  for (uint8_t t = 0; t < kTracks; t++) {
+    bool in = (fadingIn_ >> t) & 1, out = (fadingOut_ >> t) & 1;
+    if (!in && !out) continue;
+    // level = num / den of the captured volume, the lower of both fades
+    uint32_t num = 1, den = 1;
+    if (in) {
+      uint32_t len = row.fadeIn[t] * kTicksPerBar;
+      if (len > total) len = total;
+      if (len > 1 && tick < len - 1) { // full on the fade's last tick
+        num = tick;
+        den = len - 1;
+      }
     }
-    int v = fades_[i].value() >> 9;
-    if (v != lastSent_[i]) {
-      const Lane &l = song_.lanes[i];
-      out_.message({(uint8_t)(0xB0 | (l.channel & 0x0F)), l.ccNumber(),
-                    (uint8_t)v});
-      lastSent_[i] = v;
+    if (out) {
+      uint32_t len = row.fadeOut[t] * kTicksPerBar;
+      if (len > total) len = total;
+      uint32_t start = total - len;
+      if (tick >= start && len > 0) {
+        // reaches 0 on the row's last tick
+        uint32_t n = total - 1 - tick, d = len > 1 ? len - 1 : 1;
+        if (n * den < num * d) {
+          num = n;
+          den = d;
+        }
+      }
     }
+    // At full level, leave a volume we never touched alone
+    if (num == den && volume_[t] < 0) continue;
+    sendVolume(t, (int)((row.volume[t] * num + den / 2) / den));
   }
 }
 
 void Engine::clock() {
   if (!playing_ || finished_) return;
-  const uint16_t tpb = ticksPerBar();
+  const Row &row = song_.rows[row_];
+  uint32_t pass = (uint32_t)row.steps * kTicksPerStep;
   if (tick_ < 0) {
     tick_ = 0;
-  } else if (++tick_ >= tpb) {
-    tick_ = 0;
-    const Row &row = song_.rows[row_];
-    if (cued_ >= 0) {
-      uint8_t r = (uint8_t)cued_;
+  } else {
+    tick_++;
+    bool atPass = (uint32_t)tick_ % pass == 0;
+    if ((uint32_t)tick_ >= row.ticks() || (cued_ >= 0 && atPass)) {
+      int next = upcoming();
       cued_ = -1;
-      enterRow(r, earlyRow_ != r);
-    } else if (++bar_ >= row.bars) {
-      bar_ = 0;
-      if (++repeat_ >= row.repeats) {
-        int next = nextRow();
-        if (next < 0) {
-          finished_ = true; // hold the last scene and lane values
-          return;
-        }
-        enterRow((uint8_t)next, earlyRow_ != next);
+      if (next < 0) {
+        finished_ = true; // hold the last scene
+        return;
       }
+      tick_ = 0;
+      enter((uint8_t)next);
     }
   }
-  runLanes();
-  // Send the coming scene `lead` ticks before the bar line.
-  if (song_.lead && tick_ == tpb - song_.lead) {
-    const Row &row = song_.rows[row_];
-    int next = -1;
-    if (cued_ >= 0) {
-      next = cued_;
-    } else if (bar_ + 1 >= row.bars && repeat_ + 1 >= row.repeats) {
-      next = nextRow();
-    }
-    if (next >= 0 && next != earlyRow_) {
-      sendSceneOf((uint8_t)next);
+  runFades();
+  // Send the coming scene `lead` ticks before it starts
+  if (song_.lead) {
+    const Row &cur = song_.rows[row_];
+    uint32_t p = (uint32_t)cur.steps * kTicksPerStep;
+    uint32_t startsAt = cued_ >= 0 ? ((uint32_t)tick_ / p + 1) * p : cur.ticks();
+    int next = upcoming();
+    if (next >= 0 && next != earlyRow_ && startsAt >= song_.lead &&
+        (uint32_t)tick_ == startsAt - song_.lead) {
+      sendScene((uint8_t)next, true);
       earlyRow_ = next;
     }
   }

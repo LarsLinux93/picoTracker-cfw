@@ -6,6 +6,7 @@
 #include "song/song.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <string>
 #include <vector>
 
@@ -63,179 +64,237 @@ static void run(Engine &e, Capture &c, int ticks) {
   }
 }
 
-// Two rows: scene 1 (pattern 1 everywhere) 1 bar x2, scene 2 for 2 bars
-static void twoRows(Song &s) {
-  s.init();
-  s.length = 2;
-  s.rows[0].scene = 0;
-  s.rows[0].bars = 1;
-  s.rows[0].repeats = 2;
-  s.rows[1].scene = 1;
-  s.rows[1].bars = 2;
+static Row makeRow(int pattern, uint16_t muted, int steps, int repeats) {
+  Row r;
+  for (uint8_t t = 0; t < kTracks; t++) r.pattern[t] = (uint8_t)pattern;
+  r.muted = muted;
+  r.steps = (uint8_t)steps;
+  r.repeats = (uint8_t)repeats;
+  return r;
 }
 
-static void testSceneTiming() {
+static const uint16_t ALL = (1u << kTracks) - 1;
+
+static void testSnapshot() {
+  Snapshot s;
+  for (uint8_t t = 0; t < kTracks; t++) s.pattern[t] = 1; // pattern 2
+  s.patternSteps[0][1] = 32;
+  s.patternSteps[3][1] = 128;
+  s.patternSteps[4][0] = 64; // not selected
+  s.muted = 1u << 3;         // the 128-step track is muted
+  CHECK(s.sceneSteps() == 32);
+  s.muted = 0;
+  CHECK(s.sceneSteps() == 128);
+  s.muted = ALL; // everything muted: the longest of all
+  CHECK(s.sceneSteps() == 128);
+  s.volume[2] = 77;
+  Row r = s.toRow();
+  CHECK(r.steps == 128 && r.repeats == 1 && r.volume[2] == 77 &&
+        r.pattern[5] == 1 && r.muted == ALL);
+}
+
+static void testEditing() {
   Song s;
-  twoRows(s);
+  s.init();
+  CHECK(s.length == 0);
+  CHECK(s.insert(0, makeRow(0, 0, 16, 1)));
+  CHECK(s.insert(1, makeRow(2, 0, 16, 1)));
+  CHECK(s.insert(1, makeRow(1, 0, 16, 1))); // in between
+  CHECK(s.length == 3);
+  CHECK(s.rows[0].pattern[0] == 0 && s.rows[1].pattern[0] == 1 &&
+        s.rows[2].pattern[0] == 2);
+  CHECK(!s.insert(5, makeRow(0, 0, 16, 1)));
+  CHECK(s.move(2, -1) && s.rows[1].pattern[0] == 2);
+  CHECK(!s.move(0, -1));
+  CHECK(s.remove(0) && s.length == 2 && s.rows[0].pattern[0] == 2);
+  for (int i = s.length; i < kRows; i++) s.insert((uint8_t)i, Row());
+  CHECK(s.length == kRows && !s.insert(0, Row()));
+}
+
+static void testFadeCandidates() {
+  Song s;
+  s.init();
+  // track 0 plays always; track 1 comes in at row 1; track 2 leaves after 1
+  s.insert(0, makeRow(0, (1u << 1) | (ALL & ~7u), 16, 1));
+  s.insert(1, makeRow(0, ALL & ~7u, 16, 1));
+  s.insert(2, makeRow(0, (1u << 2) | (ALL & ~7u), 16, 1));
+  CHECK(s.fadeInTracks(1) == (1u << 1));
+  CHECK(s.fadeOutTracks(1) == (1u << 2));
+  CHECK(s.fadeInTracks(0) == (1u << 2)); // loop: after row 2 comes row 0
+  s.loop = false;
+  CHECK(s.fadeInTracks(0) == 0);
+  CHECK(s.fadeOutTracks(2) == 0);
+}
+
+static void testPlayback() {
+  Song s;
+  s.init();
+  s.lead = 1;
+  s.insert(0, makeRow(0, 0, 16, 2)); // 1 bar x2 = 192 ticks
+  s.insert(1, makeRow(1, 1u << 0, 24, 1)); // 24 steps = 144 ticks, kick muted
   Capture c;
   Engine e(s, c);
   e.start();
-  // Start sends scene 1: 11 Pattern Selects to pattern 1 (value 0)
-  CHECK(c.patterns().size() == 11);
-  CHECK(c.patterns()[0].value == 0 && c.patterns()[10].track == 10);
+  // Start: every pattern and mute goes out once
+  CHECK(c.patterns().size() == kTracks);
+  CHECK(c.ccs(23).size() == kTracks);
   c.events.clear();
-  run(e, c, 96 * 2); // ticks 0..191: the whole of row 1
-  // Scene 2 went out on tick 191, 1 tick before the bar line
+  run(e, c, 192);
+  // Row 1's scene went out at tick 191, one tick before it starts
   std::vector<Event> p = c.patterns();
-  CHECK(p.size() == 11);
-  CHECK(!p.empty() && p[0].tick == 96 * 2 - 1 && p[0].value == 1);
-  run(e, c, 1);
-  CHECK(e.row() == 1 && e.bar() == 0);
-  CHECK(c.patterns().size() == 11); // not sent again at the bar line
-  // Loop: back to row 1 after 2 bars of row 2
-  run(e, c, 96 * 2);
+  CHECK(p.size() == kTracks && p[0].tick == 191 && p[0].value == 1);
+  std::vector<Event> m = c.ccs(23);
+  CHECK(m.size() == 1 && m[0].tick == 191 && m[0].m.status == 0xB0 &&
+        m[0].m.data2 == 127);
   CHECK(e.row() == 0);
-  CHECK(c.patterns().size() == 22);
-  // Same scene again: nothing to send when nothing changed
+  run(e, c, 1); // the 193rd clock starts row 1
+  CHECK(e.row() == 1);
   c.events.clear();
-  run(e, c, 96 * 2);
-  CHECK(e.row() == 1 && c.patterns().size() == 11);
+  run(e, c, 143); // row 1 lasts 24 steps = 144 ticks, then back to row 0
+  CHECK(e.row() == 1);
+  CHECK(c.patterns().size() == kTracks && c.patterns()[0].tick == 192 + 143);
+  run(e, c, 1);
+  CHECK(e.row() == 0);
+  // No volumes are sent without fades
+  CHECK(c.ccs(7).empty());
+
+  // Without loop the song ends on the last row and holds it
+  s.loop = false;
+  e.start();
+  run(e, c, 192 + 144 + 5);
+  CHECK(e.finished() && e.row() == 1);
 }
 
-static void testNoLoopAndCue() {
+static void testCue() {
   Song s;
-  twoRows(s);
+  s.init();
+  s.insert(0, makeRow(0, 0, 16, 4));
+  s.insert(1, makeRow(1, 0, 16, 1));
+  s.insert(2, makeRow(2, 0, 16, 1));
+  Capture c;
+  Engine e(s, c);
+  e.start();
+  run(e, c, 10);
+  e.cue(2); // jumps at the end of the current pass (tick 96)
+  c.events.clear();
+  run(e, c, 86);
+  CHECK(e.row() == 0);
+  run(e, c, 1);
+  CHECK(e.row() == 2);
+  CHECK(c.patterns().size() == kTracks && c.patterns()[0].value == 2 &&
+        c.patterns()[0].tick == 10 + 85);
+}
+
+static void testFades() {
+  Song s;
+  s.init();
+  s.lead = 1;
+  // Row 0: SYNTH 1 (track 7) muted. Row 1: it plays, fades in over 1 bar.
+  // Row 1: track 2 plays, muted in row 2, fades out over 1 bar.
+  Row a = makeRow(0, 1u << 7, 16, 1);
+  Row b = makeRow(0, 0, 16, 2);
+  b.volume[7] = 120;
+  b.volume[2] = 90;
+  b.fadeIn[7] = 1;
+  b.fadeOut[2] = 1;
+  Row d = makeRow(0, 1u << 2, 16, 1);
+  d.volume[7] = 120; // as in row 1, so only track 2 changes
+  s.insert(0, a);
+  s.insert(1, b);
+  s.insert(2, d);
   s.loop = false;
   Capture c;
   Engine e(s, c);
-  e.cue(1);
   e.start();
-  CHECK(e.row() == 1);
-  run(e, c, 96 * 2 + 10);
-  CHECK(e.finished());
-  // Cue while playing: jump at the next bar line
-  Engine e2(s, c);
-  e2.start();
-  run(e2, c, 10);
-  e2.cue(1);
-  run(e2, c, 86); // ticks 10..95
-  CHECK(e2.row() == 0);
-  run(e2, c, 1); // tick 96: the bar line
-  CHECK(e2.row() == 1 && e2.repeat() == 0 && e2.cued() < 0);
-}
-
-static void testLanes() {
-  Song s;
-  twoRows(s);
-  s.lanes[0].kind = LANE_CC;
-  s.lanes[0].channel = 0;
-  s.lanes[0].cc = 102;
-  s.lanes[1].kind = LANE_VOLUME;
-  s.lanes[1].channel = 7; // SYNTH 1
-  // Row 1 (2 bars in all): lane 1 fades 0 -> 127; lane 2 jumps to 100
-  s.rows[0].lanes[0] = {0, 127, 0};
-  s.rows[0].lanes[1] = {100, KEEP, 0};
-  // Row 2: lane 1 carries on from 127 down to 27; lane 2 untouched
-  s.rows[1].lanes[0] = {KEEP, 27, 0};
-  Capture c;
-  Engine e(s, c);
-  e.start();
-  run(e, c, 1);
-  std::vector<Event> l1 = c.ccs(102), l2 = c.ccs(7);
-  CHECK(l1.size() == 1 && l1[0].m.data2 == 0);
-  CHECK(l2.size() == 1 && l2[0].m.data2 == 100 && l2[0].m.channel() == 7);
-  run(e, c, 95);
-  l1 = c.ccs(102);
-  CHECK(!l1.empty() && l1.back().m.data2 >= 62 && l1.back().m.data2 <= 65);
-  run(e, c, 96);
-  l1 = c.ccs(102);
-  // 127 in 7 bits a little before the row's last tick (191)
-  CHECK(!l1.empty() && l1.back().m.data2 == 127 && l1.back().tick >= 186);
-  // Changes only: each value once, rising
+  c.events.clear();
+  run(e, c, 96); // row 0
+  // At tick 95: SYNTH 1 volume 0, then its unmute
+  std::vector<Event> v = c.ccs(7), m = c.ccs(23);
+  CHECK(v.size() == 1 && v[0].tick == 95 && v[0].m.status == 0xB7 &&
+        v[0].m.data2 == 0);
+  CHECK(m.size() == 1 && m[0].m.status == 0xB7 && m[0].m.data2 == 0);
+  c.events.clear();
+  run(e, c, 192); // row 1, 2 bars
+  v = c.ccs(7);
+  // SYNTH 1 rises to 120 during the first bar (full on its last tick)
+  int last7 = -1, last2 = -1, max2 = -1;
   bool rising = true;
-  for (size_t i = 1; i < l1.size(); i++) rising &= l1[i].m.data2 > l1[i - 1].m.data2;
-  CHECK(rising);
-  run(e, c, 192);
-  l1 = c.ccs(102);
-  CHECK(l1.back().m.data2 == 27);
-  CHECK(c.ccs(7).size() == 1); // lane 2 only once
-}
-
-static void testMuteSolo() {
-  Song s;
-  s.init();
-  s.scenes[0].mute[2] = 1;  // CLAP muted
-  s.scenes[0].mute[3] = 0;
-  s.scenes[0].solo = 8;
-  Capture c;
-  Engine e(s, c);
-  e.start();
-  std::vector<Event> m = c.ccs(23);
-  CHECK(m.size() == 2 && m[0].m.channel() == 2 && m[0].m.data2 == 127 &&
-        m[1].m.data2 == 0);
-  bool solo = false;
-  for (const Event &ev : c.events) {
-    solo |= ev.sysex && ev.track < 0 && ev.offset == seqtrak::PROJECT_SOLO_TRACK &&
-            ev.value == 8;
+  for (const Event &ev : v) {
+    if (ev.m.status == 0xB7) {
+      if (ev.m.data2 < last7) rising = false;
+      last7 = ev.m.data2;
+      CHECK(ev.tick < 96 + 96);
+    }
+    if (ev.m.status == 0xB2) {
+      last2 = ev.m.data2;
+      if (ev.m.data2 > max2) max2 = ev.m.data2;
+      CHECK(ev.tick >= 96 + 96); // only in the last bar
+    }
   }
-  CHECK(solo);
-}
+  CHECK(rising && last7 == 120);
+  CHECK(max2 <= 90 && last2 == 0);
+  CHECK(e.volumeSent(2) == 0);
+  // Row 2 mutes track 2 (sent one tick early), then gives back its volume
+  c.events.clear();
+  run(e, c, 2);
+  v = c.ccs(7);
+  // (the volume captured with row 2: 100)
+  CHECK(v.size() == 1 && v[0].m.status == 0xB2 && v[0].m.data2 == 100);
+  CHECK(e.volumeSent(2) == 100);
 
-static void collect(void *ctx, const char *line) {
-  static_cast<std::string *>(ctx)->append(line).append("\n");
+  // A fade of 0 bars (cut): no volumes at all
+  s.rows[1].fadeIn[7] = 0;
+  s.rows[1].fadeOut[2] = 0;
+  c.events.clear();
+  e.start();
+  run(e, c, 96 * 4);
+  CHECK(c.ccs(7).empty());
 }
 
 static void testFile() {
-  Song a;
-  twoRows(a);
-  a.beatsPerBar = 3;
-  a.lead = 2;
-  a.loop = false;
-  a.lanes[2].kind = LANE_VOLUME;
-  a.lanes[2].channel = 9;
-  a.scenes[4].mute[5] = 1;
-  a.scenes[4].solo = 0;
-  a.rows[1].lanes[2] = {KEEP, 64, 3};
-  std::string text;
-  a.write(collect, &text);
-  Song b;
-  b.init();
-  b.length = 1;
-  size_t pos = 0;
-  int bad = 0;
-  while (pos < text.size()) {
-    size_t nl = text.find('\n', pos);
-    std::string line = text.substr(pos, nl - pos);
-    bad += !b.parseLine(line.c_str());
-    pos = nl + 1;
-  }
-  CHECK(bad == 0);
-  std::string again;
-  b.write(collect, &again);
-  CHECK(again == text);
-  CHECK(b.beatsPerBar == 3 && b.lead == 2 && !b.loop && b.length == 2);
-  CHECK(b.rows[1].lanes[2].to == 64 && b.rows[1].lanes[2].from == KEEP);
-  CHECK(b.scenes[4].mute[5] == 1 && b.scenes[4].solo == 0);
-  CHECK(!b.parseLine("row 1 bars 99"));
-  CHECK(b.parseLine("# a comment"));
-}
-
-static void testEditRows() {
   Song s;
-  twoRows(s);
-  CHECK(s.insertRow(0) && s.length == 3 && s.rows[1].repeats == 2 &&
-        s.rows[2].scene == 1);
-  CHECK(s.deleteRow(0) && s.length == 2);
-  CHECK(s.deleteRow(1) && !s.deleteRow(0) && s.length == 1);
+  s.init();
+  s.lead = 3;
+  s.loop = false;
+  Row r = makeRow(4, (1u << 0) | (1u << 10), 48, 3);
+  r.pattern[1] = 5;
+  r.volume[3] = 12;
+  r.fadeIn[4] = 2;
+  r.fadeOut[5] = 16;
+  s.insert(0, r);
+  s.insert(1, makeRow(0, 0, 128, 64));
+  std::vector<std::string> lines;
+  s.write([](void *ctx, const char *line) {
+    static_cast<std::vector<std::string> *>(ctx)->push_back(line);
+  }, &lines);
+  CHECK(lines.size() == 4);
+  CHECK(lines[0] == "seqtrak-song 2");
+  CHECK(lines[2].compare(0, 34, "row 56555555555 10000000001 steps ") == 0);
+  Song t;
+  t.init();
+  for (const std::string &l : lines) CHECK(t.parseLine(l.c_str()));
+  CHECK(t.lead == 3 && !t.loop && t.length == 2);
+  const Row &x = t.rows[0], &y = s.rows[0];
+  CHECK(memcmp(x.pattern, y.pattern, kTracks) == 0 && x.muted == y.muted &&
+        memcmp(x.volume, y.volume, kTracks) == 0 && x.steps == y.steps &&
+        x.repeats == y.repeats && memcmp(x.fadeIn, y.fadeIn, kTracks) == 0 &&
+        memcmp(x.fadeOut, y.fadeOut, kTracks) == 0);
+  CHECK(t.rows[1].steps == 128 && t.rows[1].repeats == 64);
+  // The old format and broken lines are refused
+  CHECK(!t.parseLine("seqtrak-song 1"));
+  CHECK(!t.parseLine("row 1234 0000 steps 16"));
+  CHECK(!t.parseLine("row 11111111111 00000000000 steps 200"));
+  CHECK(t.parseLine("# comment"));
 }
 
 int main() {
-  testSceneTiming();
-  testNoLoopAndCue();
-  testLanes();
-  testMuteSolo();
+  testSnapshot();
+  testEditing();
+  testFadeCandidates();
+  testPlayback();
+  testCue();
+  testFades();
   testFile();
-  testEditRows();
   if (failures) {
     printf("%d check(s) failed\n", failures);
     return 1;

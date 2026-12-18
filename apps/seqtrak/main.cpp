@@ -22,7 +22,7 @@ int main() {
       {"Monitor", "SEQTRAK MIDI monitor and tests", &monitorPage},
       {"Keys", "Key reference for the monitor", &keysPage},
       {"MIDI FX", "Router, effects, modulators, generators", &fxPage},
-      {"Song", "Scenes, bars, repeats, automation", &songPage},
+      {"Song", "Capture scenes, chain them, fades", &songPage},
       {"Sound", "Read a track's sound, list all values", &soundPage},
       pt::MenuItem::separator(),
       {"Firmware update", "Reboot to USB bootloader (UF2)",

@@ -3,56 +3,67 @@
 A song engine for the SEQTRAK and its text file format. Plain C++ with no
 hardware code; GPL-3.0-or-later.
 
+Scenes are made on the SEQTRAK. The SEQTRAK has no SysEx for its scenes or
+song (Data List), so the picoTracker captures what the SEQTRAK plays and
+chains those captures. Time runs top to bottom, as in a tracker.
+
 ## Model
 
-- **Scene** (16): for each of the 11 tracks a pattern (1-6) and mute
-  (on/off), and the solo track. Any of them can be `-`: left as it is.
-  The SEQTRAK has no SysEx for its own scenes (Data List), so these are our
-  own. A new song starts with scene n = pattern n on every track (n = 1-6).
-- **Row** (up to 64): a scene, a length in bars (1-64), a repeat count
-  (1-16) and, for each of the 4 automation lanes, `from`, `to` and a shape.
-  The lane moves from `from` to `to` over the whole row (all repeats).
-  `from` = `-` carries on from where the lane is; `to` = `-` holds `from`
-  (a jump at the start of the row, "pattern-locked"); both `-` leave the
-  lane alone.
-- **Lane** (4): a target, either a CC on a channel (e.g. CC 102-115 for the
-  SEQTRAK's effects, User Guide 18.3) or a track's volume (CC 7 on the
-  track's channel).
+- **Row** (up to 64, in playing order): a captured scene, that is the
+  pattern (1-6) and mute of each of the 11 tracks and their volumes; the
+  scene length in steps (1-128, 16 steps = 1 bar, at most 8 bars); a
+  repeat count (1-64); and a fade per track (below).
+- **Snapshot**: what the SEQTRAK plays now, plus the step count of all 6
+  patterns of every track. `toRow()` makes a row of it. The length is
+  detected: the longest selected pattern of the playing tracks
+  (`Project Track` Pattern n Step, Data List p.135).
+
+## Fades
+
+Only tracks whose mute changes between neighbouring rows can fade:
+
+- **fade in** at row r: muted in the row before, playing in row r
+- **fade out** at row r: playing in row r, muted in the row after
+
+(with loop on, the row before the first one is the last one.) Each such
+track has a fade length in bars (1-16) or 0 = cut: it comes in at full
+volume or stops at once. A fade moves the track volume (CC 7 on the
+track's channel) between 0 and the volume captured with the row. A
+fade-in track gets volume 0 just before it is unmuted; after a fade-out
+the track is muted and gets its volume back. Volumes are only sent for
+fades, and to undo them.
 
 ## Timing
 
-The engine follows MIDI clock (24 ticks per quarter note, `beatsPerBar`
-quarter notes per bar). The first clock after Start is beat 1 of the first
-row. The SEQTRAK switches patterns as soon as it gets a Pattern Select
-(hardware check H5), so the next row's scene goes out `lead` ticks
-(default 1) before the bar line. A scene only sends what differs from what
-the engine sent before, and everything again after each Start.
+The engine follows MIDI clock (24 ticks per quarter note, 6 per step). A
+row lasts steps x 6 x repeats ticks; the first clock after Start is the
+first tick of the first row. The SEQTRAK switches patterns as soon as it
+gets a Pattern Select (hardware check H5), so the next row's scene goes out
+`lead` ticks (default 1) before the row starts. Only what differs from what
+the engine sent before goes out, and everything again after each Start.
 
 - Pattern Select: parameter change `30 5p 0F` (Data List, Project Track).
 - Mute: CC 23 on the track's channel, 0 or 127 (User Guide 18.3).
-- Solo: parameter change `30 40 68` (Data List, Project Common).
-- Lanes: one CC whenever its 7-bit value changes.
+- Volume: CC 7 on the track's channel (User Guide 18.3).
 
-`cue(row)` jumps at the next bar line (or starts there when stopped).
-At the end of the song it loops, or stops and holds the last values.
+`cue(row)` jumps there when the current pass of the scene ends (or starts
+there when stopped). At the end of the song it loops, or stops and holds
+the last scene.
 
 ## File format
 
-Plain text, one item per line, `#` starts a comment. `-` = keep.
+Plain text, one item per line, `#` starts a comment.
 
 ```
-seqtrak-song 1
-bar 4 lead 1 loop 1                 beats per bar, lead ticks, loop 0/1
-lane 1 cc 1 102                     lane, off|cc|vol, channel 1-16, CC
-lane 2 vol 8 102                    lane 2: SYNTH 1's volume (CC 7)
-scene 1 pat 1 1 1 1 1 1 1 1 1 1 1 mute - - - - - - - - - - - solo -
-scene 2 pat 2 2 2 - - - - 2 2 2 2 mute 0 0 0 1 1 - - - - - - solo -
-row 1 scene 1 bars 4 rep 2 l1 0 127 0 l2 100 - 0 l3 - - 0 l4 - - 0
-row 2 scene 2 bars 8 rep 1 l1 - 40 1 l2 - - 0 l3 - - 0 l4 - - 0
+seqtrak-song 2
+lead 1 loop 1
+row 11111111111 00000001111 steps 16 rep 4 vol 100,100,100,100,100,100,100,100,100,100,100 in 0,0,0,0,0,0,0,0,0,0,0 out 0,0,0,0,0,0,0,0,0,0,0
 ```
 
-Lane shapes are the envelope shapes of lib/modgen (0 linear, 1 expo, 2
-quartic, 3 sine, ...). Patterns in the file count from 1.
+After `row`: the patterns of tracks 1-11 (1-6), their mutes (1 = muted),
+then the length in steps, repeats, captured volumes, and fade-in and
+fade-out bars per track. Files of the earlier format (`seqtrak-song 1`)
+are not read.
 
 ## Tests
 
@@ -60,6 +71,7 @@ quartic, 3 sine, ...). Patterns in the file count from 1.
 lib/song/test/run.sh
 ```
 
-They check scene timing (lead before the bar line, no double send),
-looping, stopping at the end, cueing, lane fades and jumps, mute and solo
-messages, and that a song survives a write and read unchanged.
+They check length detection, inserting/moving/removing rows, which tracks
+can fade, scene timing (lead before the row starts), looping, stopping at
+the end, cueing, fades in and out (and giving the volume back), and that a
+song survives a write and read unchanged.
