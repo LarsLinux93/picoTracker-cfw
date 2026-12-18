@@ -23,7 +23,8 @@ lib/ui/       pt_ui     app shell (pt::init/run), Page, MenuPage, keys,
 lib/midi/     pt_midi   MIDI parser, message decoding, note names
 lib/sd/       pt_sd     SD slot: detection, mounting, card info
 lib/SdFat/              SdFat 2.3.1 as vendored by upstream (FAT + exFAT)
-lib/seqtrak/  pt_seqtrak  Yamaha SEQTRAK SysEx: build, parse, checksum, names
+lib/seqtrak/  pt_seqtrak  Yamaha SEQTRAK SysEx: build, parse, checksum, names,
+                        sound parameter tables (generated), SoundImage
                         (portable C++, GPL-3; unit tests in lib/seqtrak/test)
 lib/modgen/   pt_modgen   LFO, envelope, chaos, balls, fade, note generators,
                         from Ornament & Crime (unit tests in lib/modgen/test)
